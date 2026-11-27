@@ -2,7 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider, useI18n } from '@/i18n'
 import { MainLayout } from '@/layouts/MainLayout'
-import { DashboardLayout, SellerLayout } from '@/layouts/DashboardLayout'
+import { DashboardLayout } from '@/layouts/DashboardLayout'
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
 import { HomePage } from '@/pages/public/HomePage'
 import { ShopPage } from '@/pages/public/ShopPage'
@@ -16,22 +16,8 @@ import { CheckoutPage } from '@/pages/buyer/CheckoutPage'
 import { WishlistPage } from '@/pages/buyer/WishlistPage'
 import { AccountOverview } from '@/pages/buyer/AccountPage'
 import { OrdersPage } from '@/pages/buyer/OrdersPage'
-import {
-  SellerOverview,
-  SellerProductsPage,
-  SellerOrdersPage,
-  SellerStorePage,
-} from '@/pages/seller/SellerPages'
-import {
-  AdminOverviewPage,
-  AdminBoutiquesPage,
-  AdminProductsPage,
-  AdminOrdersPage,
-  AdminUsersPage,
-  AdminDisputesPage,
-  AdminAuditPage,
-  AdminPlaceholder,
-} from '@/pages/admin/AdminDashboard'
+import { SellerOverview, SellerProducts, SellerOrders, SellerStore } from '@/pages/seller/SellerPages'
+import { AdminOverviewPage, AdminBoutiquesPage, AdminProductsPage, AdminPlaceholder } from '@/pages/admin/AdminDashboard'
 import { PrivacyPage, TermsPage, ShippingPage, ReturnsPage, AboutPage, FaqPage, ContactPage } from '@/pages/legal/LegalPages'
 
 const qc = new QueryClient({
@@ -44,9 +30,8 @@ function BuyerShell() {
     <DashboardLayout
       title={t.nav.account}
       links={[
-        { to: '/account', label: t.buyer.overview },
+        { to: '/account', label: t.buyer.profile },
         { to: '/account/orders', label: t.buyer.orders },
-        { to: '/wishlist', label: t.buyer.wishlist },
         { to: '/account/returns', label: t.buyer.returns },
       ]}
     />
@@ -56,8 +41,8 @@ function BuyerShell() {
 function SellerShell() {
   const { t } = useI18n()
   return (
-    <SellerLayout
-      title="Seller Atelier"
+    <DashboardLayout
+      title="Seller"
       links={[
         { to: '/seller', label: t.seller.overview },
         { to: '/seller/products', label: t.seller.products },
@@ -100,18 +85,21 @@ export default function App() {
               <Route path="brands" element={<BrandsPage />} />
               <Route path="sellers" element={<SellersPage />} />
               <Route path="cart" element={<CartPage />} />
-              <Route path="checkout" element={<CheckoutPage />} />
               <Route path="wishlist" element={<WishlistPage />} />
               <Route path="login" element={<LoginPage />} />
               <Route path="register" element={<RegisterBuyerPage />} />
               <Route path="register/seller" element={<RegisterSellerPage />} />
-              <Route path="legal/privacy" element={<PrivacyPage />} />
-              <Route path="legal/terms" element={<TermsPage />} />
-              <Route path="legal/shipping" element={<ShippingPage />} />
-              <Route path="legal/returns" element={<ReturnsPage />} />
+
+              <Route element={<ProtectedRoute />}>
+                <Route path="checkout" element={<CheckoutPage />} />
+              </Route>
+
+              <Route path="privacy" element={<PrivacyPage />} />
+              <Route path="terms" element={<TermsPage />} />
+              <Route path="shipping" element={<ShippingPage />} />
+              <Route path="returns" element={<ReturnsPage />} />
               <Route path="about" element={<AboutPage />} />
-              <Route path="legal/faq" element={<FaqPage />} />
-              <Route path="legal/contact" element={<ContactPage />} />
+              <Route path="contact" element={<ContactPage />} />
               <Route path="help" element={<FaqPage />} />
 
               <Route element={<ProtectedRoute />}>
@@ -122,24 +110,26 @@ export default function App() {
                 </Route>
               </Route>
 
+              {/* Seller Protected Routes */}
               <Route element={<ProtectedRoute roles={['Vendor', 'Admin', 'SuperAdmin']} />}>
                 <Route path="seller" element={<SellerShell />}>
                   <Route index element={<SellerOverview />} />
-                  <Route path="products" element={<SellerProductsPage />} />
-                  <Route path="orders" element={<SellerOrdersPage />} />
-                  <Route path="store" element={<SellerStorePage />} />
+                  <Route path="products" element={<SellerProducts />} />
+                  <Route path="orders" element={<SellerOrders />} />
+                  <Route path="store" element={<SellerStore />} />
                 </Route>
               </Route>
 
+              {/* Admin Protected Routes */}
               <Route element={<ProtectedRoute roles={['Admin', 'SuperAdmin']} />}>
                 <Route path="admin" element={<AdminShell />}>
                   <Route index element={<AdminOverviewPage />} />
                   <Route path="boutiques" element={<AdminBoutiquesPage />} />
                   <Route path="products" element={<AdminProductsPage />} />
-                  <Route path="orders" element={<AdminOrdersPage />} />
-                  <Route path="users" element={<AdminUsersPage />} />
-                  <Route path="disputes" element={<AdminDisputesPage />} />
-                  <Route path="audit" element={<AdminAuditPage />} />
+                  <Route path="orders" element={<AdminPlaceholder title="Orders" />} />
+                  <Route path="users" element={<AdminPlaceholder title="Users" />} />
+                  <Route path="disputes" element={<AdminPlaceholder title="Disputes" />} />
+                  <Route path="audit" element={<AdminPlaceholder title="Audit log" />} />
                 </Route>
               </Route>
 
