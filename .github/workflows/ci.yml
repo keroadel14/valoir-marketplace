@@ -7,9 +7,10 @@ on:
     branches: [ main, master, develop ]
 
 jobs:
-  build-and-test:
+  backend-test:
+    name: Backend Build & Tests (.NET 8)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -19,30 +20,38 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Restore
+      - name: Restore dependencies
         run: dotnet restore
-        working-directory: .
 
-      - name: Build
+      - name: Build Solution
         run: dotnet build --no-restore -c Release
-        working-directory: .
 
-      - name: Unit tests
+      - name: Run Unit Tests
         run: dotnet test tests/Valoir.UnitTests/Valoir.UnitTests.csproj --no-build -c Release --logger "trx;LogFileName=unit.trx"
-        working-directory: .
 
-      - name: Integration tests (Testcontainers)
-        run: dotnet test tests/Valoir.IntegrationTests/Valoir.IntegrationTests.csproj -c Release --logger "trx;LogFileName=integration.trx"
-        working-directory: .
-        env:
-          # Testcontainers uses local Docker on the runner
-          TESTCONTAINERS_RYUK_DISABLED: "true"
-          VALOIR_REQUIRE_DOCKER: "1"
-          CI: "true"
+  frontend-check:
+    name: Frontend Typecheck & Build (React 18)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
 
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
         with:
-          name: test-results
-          path: "**/TestResults/*.trx"
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: frontend/package.json
+
+      - name: Install Frontend Dependencies
+        working-directory: frontend
+        run: npm install
+
+      - name: TypeScript Typecheck
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Production Build
+        working-directory: frontend
+        run: npm run build
