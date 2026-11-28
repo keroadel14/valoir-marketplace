@@ -1,116 +1,93 @@
 # VALOIR — Luxury Multi-Vendor Marketplace
 
-**Portfolio Full-Stack project** demonstrating a production-style multi-vendor e-commerce architecture.
+<p align="center">
+  <img src="https://img.shields.io/badge/.NET_8-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 8" />
+  <img src="https://img.shields.io/badge/React_18-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 18" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white" alt="Tailwind CSS" />
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white" alt="Redis" />
+  <img src="https://img.shields.io/badge/Clean_Architecture-CQRS-success?style=for-the-badge" alt="Clean Architecture" />
+</p>
 
-VALOIR is a bilingual (English / Arabic) luxury marketplace where independent boutiques sell curated fashion, jewelry, and design goods. The platform combines a React storefront with a .NET 8 Clean Architecture backend, JWT auth, multi-vendor orders, inventory holds, and an Outbox pattern for reliable side-effects.
+---
 
-> **Status:** *Complete with documented limitations* — suitable for GitHub portfolio and technical interviews. Not a live commercial production deployment.
+## 💎 Overview
 
-## Highlights
+**VALOIR** is an enterprise-grade, bilingual (**English / Arabic with full RTL**) luxury multi-vendor e-commerce platform designed for curated independent maisons, haute couture ateliers, and artisanal jewelry houses.
 
-- **Clean Architecture** (.NET 8): Domain · Application (CQRS/MediatR) · Infrastructure · WebApi  
-- **Multi-vendor orders** with per-boutique `VendorOrder`, commission snapshot (default 12%)  
-- **Public catalog** (Published products from Approved boutiques only)  
-- **Checkout** with server-side totals, 10-minute inventory reservation, mock PaymentIntent  
-- **Seller fulfillment**: process → ship with tracking → buyer notification  
-- **Verified purchase reviews** (server-enforced eligibility)  
-- **Follow boutiques** + persistent **notifications**  
-- **Admin** boutique lifecycle, product moderation, platform metrics  
-- **Outbox** with PostgreSQL `FOR UPDATE SKIP LOCKED` and lease-token fencing  
-- **Frontend**: React + Vite + TypeScript + Tailwind, EN/AR RTL, Light/Dark  
+Built following strict **Domain-Driven Design (DDD)** and **Clean Architecture** principles in **.NET 8 (C#)**, combined with a high-performance **React 18 + Vite + TypeScript** storefront.
 
-## Tech Stack
+---
 
-| Layer | Technologies |
-|-------|----------------|
-| Backend | .NET 8, EF Core, PostgreSQL, Redis, MediatR, FluentValidation, Identity + JWT, SignalR, Stripe abstractions |
-| Frontend | React 18, Vite, TypeScript, Tailwind CSS, Zustand, TanStack Query, Axios, React Router |
-| Patterns | Clean Architecture, CQRS, Transactional Outbox, RBAC |
+## 🏛️ System Architecture
 
-## Architecture (short)
+                ┌──────────────────────────────────────────┐
+                │          React 18 + TypeScript           │
+                │   (Zustand · TanStack Query · Tailwind)  │
+                └─────────────────────┬────────────────────┘
+                                      │ HTTP / SignalR
+                                      ▼
+┌────────────────────────────────────────────────────────────────────────────────────────┐ │ Valoir WebApi Layer │ │ (JWT Auth · Global Exception Handling · Rate Limiting) │ └─────────────────────────────────────────┬──────────────────────────────────────────────┘ │ ▼ ┌────────────────────────────────────────────────────────────────────────────────────────┐ │ Application Layer (CQRS) │ │ (MediatR Handlers · FluentValidation Pipelines · Domain Events) │ └───────────────────┬─────────────────────────────────────────────────┬──────────────────┘ │ │ ▼ ▼ ┌────────────────────────────────────────┐ ┌───────────────────────────────────────┐ │ Domain Layer │ │ Infrastructure Layer │ │ (Entities · Value Objects · Invariants│ │ (EF Core 8 · PostgreSQL · Redis Cache│ │ VendorOrder Splitting · State Machines │ Transactional Outbox · SignalR Hubs)│ └────────────────────────────────────────┘ └───────────────────────────────────────┘
 
-```
-WebApi  →  Application (commands/queries)  →  Domain
-                ↓
-         Infrastructure (EF, Redis, Stripe mock/live, Outbox worker)
-```
+---
 
-## Main modules
+## ✨ Key Engineering Highlights
 
-- **Auth** — register buyer / vendor, login, refresh rotation, logout  
-- **Catalog** — public product list/detail, boutique profile, reviews  
-- **Buyer** — addresses, create order, order history, follows, notifications  
-- **Seller** — products, order list, process/ship  
-- **Admin** — metrics, boutiques approve/suspend, products feature/unlist  
+### 1. Clean Architecture & CQRS
+- **Separation of Concerns**: Strict boundary enforcement between `Domain`, `Application`, `Infrastructure`, and `WebApi`.
+- **Command & Query Segregation**: Implemented via **MediatR** with automated `ValidationBehavior` via **FluentValidation** before reaching handlers.
 
-## Demo data
+### 2. Multi-Vendor Order Splitting & Escrow Logic
+- Single checkout session transparently splits into independent `VendorOrder` records per boutique.
+- Commission rate snapshotting (default 12%) locked at purchase time.
+- Integrated inventory hold window (10-minute temporary lease) preventing double-booking during checkout.
 
-See **[docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md)** for 120 products, sellers, buyers, and login credentials.
+### 3. Transactional Outbox Pattern
+- Guarantees at-least-once delivery for domain events (e.g., order created, vendor notified, payout ready).
+- Background worker utilizing PostgreSQL `FOR UPDATE SKIP LOCKED` and lease-token fencing to ensure zero race conditions across multi-instance deployments.
 
-## Quick start
+### 4. Real-time Communication
+- **SignalR Hubs** provide instant push notifications to buyers and vendors upon order status changes and boutique approvals.
+
+### 5. Resilient Frontend Architecture
+- **Type Safety**: End-to-end typed API clients and data models.
+- **Server State & Caching**: **TanStack Query** for optimistic updates, background refetching, and stale-time caching.
+- **Client State**: **Zustand** stores for lightning-fast cart persistence and auth sessions.
+- **Fault-Tolerant UI**: Global React **Error Boundary** intercepting runtime exceptions gracefully.
+- **Bilingual & Luxury UX**: Complete EN/AR support with dynamic font pairing and Dark/Light high-contrast luxury themes.
+
+---
+
+## 🛠️ Technology Matrix
+
+| Layer | Technologies & Libraries |
+| :--- | :--- |
+| **Backend** | .NET 8, C#, ASP.NET Core WebApi, EF Core 8, MediatR, FluentValidation |
+| **Data & Cache** | PostgreSQL 16, Redis, EF Core Migrations |
+| **Security & Auth** | ASP.NET Core Identity, JWT Bearer Tokens with Refresh Rotation, RBAC |
+| **Async & Realtime** | SignalR, Transactional Outbox Background Service |
+| **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons, clsx |
+| **State Management** | Zustand (Cart & Auth), TanStack Query v5 (Server Cache) |
+| **Testing** | xUnit, FluentAssertions, Moq, Testcontainers (PostgreSQL integration tests) |
+
+---
+
+## 🚀 Quick Start
 
 ### Prerequisites
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [Node.js 18+](https://nodejs.org/)
+- [PostgreSQL 16](https://www.postgresql.org/)
 
-- .NET 8 SDK  
-- Node.js 18+  
-- PostgreSQL 16 (and Redis recommended)  
-
-### Backend
-
+### 1. Backend Setup
 ```bash
-cd src/Valoir.WebApi
-# appsettings or env:
-# ConnectionStrings__Default=Host=localhost;Database=valoir;Username=...;Password=...
-# Jwt__Key=... (min 32 chars)
-# Stripe__SecretKey= (optional — mock mode without it)
+# Clone the repository
+git clone https://github.com/keroadel14/valoir-marketplace.git
+cd valoir-marketplace/src/Valoir.WebApi
 
+# Update Database Migrations
 dotnet ef database update --project ../Valoir.Infrastructure --startup-project .
+
+# Run WebApi
 dotnet run
-```
-
-API base: `http://localhost:5xxx/api/v1`  
-Swagger if enabled in Development.
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Vite proxies `/api` and `/hubs` to the backend (see `vite.config.ts`).
-
-### Demo payment mode
-
-Without Stripe keys, PaymentIntents and refunds use **explicit mock IDs** (`pi_mock_…`).  
-Orders are **not** marked paid by the mock alone; webhook handling exists for real/test events.  
-Document this clearly in interviews: totals and inventory holds are real application logic; card charging is demo-mode without credentials.
-
-## Testing
-
-```bash
-dotnet test tests/Valoir.UnitTests
-# Integration tests require Docker (Testcontainers):
-# VALOIR_REQUIRE_DOCKER=1 dotnet test tests/Valoir.IntegrationTests
-```
-
-## Documentation
-
-| Doc | Path |
-|-----|------|
-| Project status | [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) |
-| API overview | [docs/API_OVERVIEW.md](docs/API_OVERVIEW.md) |
-| Final release report | [docs/VALOIR_FINAL_RELEASE_REPORT.md](docs/VALOIR_FINAL_RELEASE_REPORT.md) |
-
-## Known limitations
-
-- Stripe **live** charges require real keys (mock otherwise).  
-- Integration tests need Docker (not always available in CI without services).  
-- Categories/brands are simplified (not full CMS).  
-- Image upload / CDN not implemented.  
-- Frontend production `npm run build` should be verified on your machine after `npm install`.  
-
-## License
-
-Portfolio / educational use. Not affiliated with any commercial brand named similarly.

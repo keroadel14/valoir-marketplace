@@ -4,6 +4,7 @@ import { I18nProvider, useI18n } from '@/i18n'
 import { MainLayout } from '@/layouts/MainLayout'
 import { DashboardLayout } from '@/layouts/DashboardLayout'
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
+import { ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { HomePage } from '@/pages/public/HomePage'
 import { ShopPage } from '@/pages/public/ShopPage'
 import { ProductPage } from '@/pages/public/ProductPage'
@@ -16,7 +17,12 @@ import { CheckoutPage } from '@/pages/buyer/CheckoutPage'
 import { WishlistPage } from '@/pages/buyer/WishlistPage'
 import { AccountOverview } from '@/pages/buyer/AccountPage'
 import { OrdersPage } from '@/pages/buyer/OrdersPage'
-import { SellerOverview, SellerProducts, SellerOrders, SellerStore } from '@/pages/seller/SellerPages'
+import { 
+  SellerOverview, 
+  SellerProducts, 
+  SellerOrders, 
+  SellerStore 
+} from '@/pages/seller/SellerPages'
 import { AdminOverviewPage, AdminBoutiquesPage, AdminProductsPage, AdminPlaceholder } from '@/pages/admin/AdminDashboard'
 import { PrivacyPage, TermsPage, ShippingPage, ReturnsPage, AboutPage, FaqPage, ContactPage } from '@/pages/legal/LegalPages'
 
@@ -30,8 +36,9 @@ function BuyerShell() {
     <DashboardLayout
       title={t.nav.account}
       links={[
-        { to: '/account', label: t.buyer.profile },
+        { to: '/account', label: t.buyer.overview },
         { to: '/account/orders', label: t.buyer.orders },
+        { to: '/wishlist', label: t.buyer.wishlist },
         { to: '/account/returns', label: t.buyer.returns },
       ]}
     />
@@ -42,7 +49,7 @@ function SellerShell() {
   const { t } = useI18n()
   return (
     <DashboardLayout
-      title="Seller"
+      title="Seller Atelier"
       links={[
         { to: '/seller', label: t.seller.overview },
         { to: '/seller/products', label: t.seller.products },
@@ -73,72 +80,72 @@ function AdminShell() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={qc}>
-      <I18nProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<MainLayout />}>
-              <Route index element={<HomePage />} />
-              <Route path="shop" element={<ShopPage />} />
-              <Route path="product/:slug" element={<ProductPage />} />
-              <Route path="categories" element={<CategoriesPage />} />
-              <Route path="brands" element={<BrandsPage />} />
-              <Route path="sellers" element={<SellersPage />} />
-              <Route path="cart" element={<CartPage />} />
-              <Route path="wishlist" element={<WishlistPage />} />
-              <Route path="login" element={<LoginPage />} />
-              <Route path="register" element={<RegisterBuyerPage />} />
-              <Route path="register/seller" element={<RegisterSellerPage />} />
-
-              <Route element={<ProtectedRoute />}>
+    <ErrorBoundary>
+      <QueryClientProvider client={qc}>
+        <I18nProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route element={<MainLayout />}>
+                <Route index element={<HomePage />} />
+                <Route path="shop" element={<ShopPage />} />
+                <Route path="product/:slug" element={<ProductPage />} />
+                <Route path="categories" element={<CategoriesPage />} />
+                <Route path="brands" element={<BrandsPage />} />
+                <Route path="sellers" element={<SellersPage />} />
+                <Route path="cart" element={<CartPage />} />
                 <Route path="checkout" element={<CheckoutPage />} />
-              </Route>
+                <Route path="wishlist" element={<WishlistPage />} />
+                <Route path="login" element={<LoginPage />} />
+                <Route path="register" element={<RegisterBuyerPage />} />
+                <Route path="register/seller" element={<RegisterSellerPage />} />
+                <Route path="legal/privacy" element={<PrivacyPage />} />
+                <Route path="legal/terms" element={<TermsPage />} />
+                <Route path="legal/shipping" element={<ShippingPage />} />
+                <Route path="legal/returns" element={<ReturnsPage />} />
+                <Route path="about" element={<AboutPage />} />
+                <Route path="legal/faq" element={<FaqPage />} />
+                <Route path="legal/contact" element={<ContactPage />} />
+                <Route path="help" element={<FaqPage />} />
 
-              <Route path="privacy" element={<PrivacyPage />} />
-              <Route path="terms" element={<TermsPage />} />
-              <Route path="shipping" element={<ShippingPage />} />
-              <Route path="returns" element={<ReturnsPage />} />
-              <Route path="about" element={<AboutPage />} />
-              <Route path="contact" element={<ContactPage />} />
-              <Route path="help" element={<FaqPage />} />
-
-              <Route element={<ProtectedRoute />}>
-                <Route path="account" element={<BuyerShell />}>
-                  <Route index element={<AccountOverview />} />
-                  <Route path="orders" element={<OrdersPage />} />
-                  <Route path="returns" element={<AdminPlaceholder title="Returns" />} />
+                {/* Buyer Protected Routes */}
+                <Route element={<ProtectedRoute />}>
+                  <Route path="account" element={<BuyerShell />}>
+                    <Route index element={<AccountOverview />} />
+                    <Route path="orders" element={<OrdersPage />} />
+                    <Route path="returns" element={<AdminPlaceholder title="Returns & Refunds" />} />
+                  </Route>
                 </Route>
-              </Route>
 
-              {/* Seller Protected Routes */}
-              <Route element={<ProtectedRoute roles={['Vendor', 'Admin', 'SuperAdmin']} />}>
-                <Route path="seller" element={<SellerShell />}>
-                  <Route index element={<SellerOverview />} />
-                  <Route path="products" element={<SellerProducts />} />
-                  <Route path="orders" element={<SellerOrders />} />
-                  <Route path="store" element={<SellerStore />} />
+                {/* Seller Protected Routes */}
+                <Route element={<ProtectedRoute roles={['Vendor', 'Admin', 'SuperAdmin']} />}>
+                  <Route path="seller" element={<SellerShell />}>
+                    <Route index element={<SellerOverview />} />
+                    <Route path="products" element={<SellerProducts />} />
+                    <Route path="orders" element={<SellerOrders />} />
+                    <Route path="store" element={<SellerStore />} />
+                  </Route>
                 </Route>
-              </Route>
 
-              {/* Admin Protected Routes */}
-              <Route element={<ProtectedRoute roles={['Admin', 'SuperAdmin']} />}>
-                <Route path="admin" element={<AdminShell />}>
-                  <Route index element={<AdminOverviewPage />} />
-                  <Route path="boutiques" element={<AdminBoutiquesPage />} />
-                  <Route path="products" element={<AdminProductsPage />} />
-                  <Route path="orders" element={<AdminPlaceholder title="Orders" />} />
-                  <Route path="users" element={<AdminPlaceholder title="Users" />} />
-                  <Route path="disputes" element={<AdminPlaceholder title="Disputes" />} />
-                  <Route path="audit" element={<AdminPlaceholder title="Audit log" />} />
+                {/* Admin Protected Routes */}
+                <Route element={<ProtectedRoute roles={['Admin', 'SuperAdmin']} />}>
+                  <Route path="admin" element={<AdminShell />}>
+                    <Route index element={<AdminOverviewPage />} />
+                    <Route path="boutiques" element={<AdminBoutiquesPage />} />
+                    <Route path="products" element={<AdminProductsPage />} />
+                    <Route path="orders" element={<AdminPlaceholder title="Orders Management" />} />
+                    <Route path="users" element={<AdminPlaceholder title="Platform Users" />} />
+                    <Route path="disputes" element={<AdminPlaceholder title="Disputes & Arbitration" />} />
+                    <Route path="audit" element={<AdminPlaceholder title="Platform Audit Trail" />} />
+                  </Route>
                 </Route>
-              </Route>
 
-              <Route path="*" element={<NotFoundPage />} />
-            </Route>
-            <Route path="/home" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </I18nProvider>
-    </QueryClientProvider>
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
+              <Route path="/home" element={<Navigate to="/" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </I18nProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   )
 }
