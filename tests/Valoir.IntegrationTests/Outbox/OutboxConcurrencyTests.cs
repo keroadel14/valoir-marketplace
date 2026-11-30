@@ -47,7 +47,7 @@ public class OutboxConcurrencyTests
                     SELECT "Id", "CreatedAt", "UpdatedAt", "RowVersion",
                            "Type", "PayloadJson", "IdempotencyKey", "Status",
                            "AttemptCount", "ProcessedAt", "LastError", "NextAttemptAt",
-                           "ProcessingStartedAt"
+                           "ProcessingStartedAt", "LeaseToken"
                     FROM "OutboxMessages"
                     WHERE (
                             ("Status" = {0} AND ("NextAttemptAt" IS NULL OR "NextAttemptAt" <= {1}))
@@ -90,8 +90,6 @@ public class OutboxConcurrencyTests
             await db.Database.MigrateAsync();
             var msg = OutboxMessage.Create("signalr.notify", "{}", "stale-1");
             msg.MarkProcessing();
-            // Force lease to look expired by reflecting into private setter is not available;
-            // update column directly after save.
             db.OutboxMessages.Add(msg);
             await db.SaveChangesAsync();
             id = msg.Id;
@@ -112,7 +110,7 @@ public class OutboxConcurrencyTests
                     SELECT "Id", "CreatedAt", "UpdatedAt", "RowVersion",
                            "Type", "PayloadJson", "IdempotencyKey", "Status",
                            "AttemptCount", "ProcessedAt", "LastError", "NextAttemptAt",
-                           "ProcessingStartedAt"
+                           "ProcessingStartedAt", "LeaseToken"
                     FROM "OutboxMessages"
                     WHERE (
                             ("Status" = {0} AND ("NextAttemptAt" IS NULL OR "NextAttemptAt" <= {1}))
@@ -136,7 +134,6 @@ public class OutboxConcurrencyTests
     [Fact]
     public async Task MarkFailed_EightTimes_GoesDeadLetter()
     {
-        // Domain behavior – does not need Docker
         var msg = OutboxMessage.Create("stripe.refund", "{}", "dl-1");
         for (int i = 0; i < 8; i++)
         {

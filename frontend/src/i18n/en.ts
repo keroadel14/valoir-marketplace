@@ -112,5 +112,4 @@ export const en = {
 type DeepString<T> = {
   [K in keyof T]: T[K] extends object ? DeepString<T[K]> : string
 }
-
 export type Dict = DeepString<typeof en>

@@ -76,12 +76,10 @@ export const catalogApi = {
         createdAt: p.createdAt,
         brand: p.boutiqueName,
       }))
-const totalPages = (data.totalPages ?? Math.ceil(data.totalCount / data.pageSize)) || 1
+      const totalPages = data.totalPages ?? (Math.ceil(data.totalCount / data.pageSize) || 1)
       return { items, page: data.page, pageSize: data.pageSize, totalCount: data.totalCount, totalPages, source: 'api' }
     } catch (err) {
-      // Network / API down only — not empty results
       if (axios.isAxiosError(err) && err.response) {
-        // 4xx/5xx with body: surface empty from API rather than demo when server responded
         if (err.response.status < 500) {
           return { items: [], page: 1, pageSize: 12, totalCount: 0, totalPages: 1, source: 'api' }
         }
@@ -90,7 +88,7 @@ const totalPages = (data.totalPages ?? Math.ceil(data.totalCount / data.pageSize
     }
   },
 
-async getBySlug(slug: string): Promise<(ProductListItem & { description?: string; variantId?: string }) | null> {
+  async getBySlug(slug: string): Promise<(ProductListItem & { description?: string; variantId?: string }) | null> {
     try {
       const { data } = await api.get<{
         id: string

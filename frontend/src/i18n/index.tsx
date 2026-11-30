@@ -27,8 +27,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('valoir_lang', l)
   }
 
-// بعد
-const dir: 'ltr' | 'rtl' = lang === 'ar' ? 'rtl' : 'ltr'
+  const dir: 'ltr' | 'rtl' = lang === 'ar' ? 'rtl' : 'ltr'
 
   useEffect(() => {
     document.documentElement.lang = lang
