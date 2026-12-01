@@ -1,0 +1,18 @@
+# Keep the Docker build context small and free of secrets
+.git
+.github
+.vscode
+.vs
+.idea
+**/bin
+**/obj
+**/TestResults
+frontend
+tests
+docs
+*.md
+.env
+.env.*
+!.env.example
+docker-compose*.yml
+Dockerfile

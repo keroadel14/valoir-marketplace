@@ -2,7 +2,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using Valoir.Application.Common.Interfaces;
 using Valoir.Domain.Entities;
 using Valoir.Domain.Enums;
@@ -11,71 +12,131 @@ using Valoir.Infrastructure.Services;
 
 namespace Valoir.WebApi.Controllers;
 
+/// <summary>
+/// Stripe webhook endpoint.
+///
+/// Guarantees:
+///   - Outside Development/Testing every event must carry a valid Stripe signature.
+///     Without a configured webhook secret the endpoint answers 503 and processes nothing.
+///   - Each Stripe event id is processed at most once: the id is claimed in
+///     ProcessedStripeEvents (unique index) inside the same transaction as all side effects.
+///   - Only a unique-violation on that exact index counts as "duplicate". Any other
+///     database error rolls back and returns 500 so Stripe retries.
+/// </summary>
 [ApiController]
 [Route("api/v1/webhooks/stripe")]
 [AllowAnonymous]
 public class StripeWebhookController : ControllerBase
 {
+    internal const string ProcessedEventUniqueIndex = "IX_ProcessedStripeEvents_EventId";
+
     private readonly ValoirDbContext _db;
     private readonly IConfiguration _config;
+    private readonly IWebHostEnvironment _env;
     private readonly ILogger<StripeWebhookController> _logger;
     private readonly IInventoryReservationService _inventory;
 
     public StripeWebhookController(
         ValoirDbContext db,
         IConfiguration config,
+        IWebHostEnvironment env,
         ILogger<StripeWebhookController> logger,
         IInventoryReservationService inventory)
     {
         _db = db;
         _config = config;
+        _env = env;
         _logger = logger;
         _inventory = inventory;
     }
+
+    private bool UnsignedAllowed => _env.IsDevelopment() || _env.IsEnvironment("Testing");
 
     [HttpPost]
     public async Task<IActionResult> Handle(CancellationToken ct)
     {
         var json = await new StreamReader(Request.Body).ReadToEndAsync(ct);
         var signature = Request.Headers["Stripe-Signature"].ToString();
-        var webhookSecret = _config["Stripe:WebhookSecret"]
-            ?? Environment.GetEnvironmentVariable("STRIPE_WEBHOOK_SECRET");
+        var webhookSecret = FirstNonEmpty(
+            _config["Stripe:WebhookSecret"],
+            Environment.GetEnvironmentVariable("STRIPE_WEBHOOK_SECRET"));
 
-        // Signature verification when secret configured; reject invalid
-        if (!string.IsNullOrWhiteSpace(webhookSecret))
+        if (webhookSecret is not null)
         {
+            if (string.IsNullOrWhiteSpace(signature))
+                return BadRequest(new { error = "Missing Stripe-Signature header." });
+
+            Stripe.Event stripeEvent;
             try
             {
-                // Stripe.NET construct event validates signature
-                var stripeEvent = Stripe.EventUtility.ConstructEvent(json, signature, webhookSecret);
-                return await ProcessEventAsync(stripeEvent.Id, stripeEvent.Type, stripeEvent, ct);
+                stripeEvent = Stripe.EventUtility.ConstructEvent(json, signature, webhookSecret);
             }
             catch (Stripe.StripeException ex)
             {
-                _logger.LogWarning(ex, "Stripe webhook signature verification failed");
-                return BadRequest(new { error = "Invalid signature" });
+                _logger.LogWarning("Stripe webhook rejected: {Reason}", ex.Message);
+                return BadRequest(new { error = "Invalid signature." });
             }
+
+            return await ProcessEventAsync(stripeEvent.Id, stripeEvent.Type, stripeEvent, ct);
         }
 
-        // Dev/mock path: parse JSON without signature (no secret configured)
-        _logger.LogWarning("Stripe webhook secret not configured – accepting unsigned payload (dev only)");
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        var eventId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N");
-        var eventType = root.TryGetProperty("type", out var typeEl) ? typeEl.GetString() ?? "unknown" : "unknown";
+        if (!UnsignedAllowed)
+        {
+            // 503 (not 200): Stripe keeps retrying, so no event is lost once the secret is set.
+            _logger.LogCritical(
+                "Stripe webhook received in {Environment} but Stripe:WebhookSecret / STRIPE_WEBHOOK_SECRET " +
+                "is not configured. Unsigned events are refused outside Development.",
+                _env.EnvironmentName);
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { error = "Stripe webhooks are not configured on this server." });
+        }
+
+        // Development only: accept unsigned payloads (e.g. hand-written curl tests).
+        _logger.LogWarning("Accepting UNSIGNED Stripe webhook ({Environment} only).", _env.EnvironmentName);
+
+        JsonElement root;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            root = doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return BadRequest(new { error = "Body is not valid JSON." });
+        }
+
+        // A made-up id would defeat idempotency, so an event without one is rejected.
+        var eventId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+        var eventType = root.TryGetProperty("type", out var typeEl) ? typeEl.GetString() : null;
+        if (string.IsNullOrWhiteSpace(eventId) || string.IsNullOrWhiteSpace(eventType))
+            return BadRequest(new { error = "Event must contain 'id' and 'type'." });
+
         return await ProcessEventAsync(eventId, eventType, root, ct);
     }
 
     private async Task<IActionResult> ProcessEventAsync(string eventId, string eventType, object payload, CancellationToken ct)
     {
-        // Single transaction: claim EventId (unique) + business effects commit together.
-        // Concurrent duplicates: unique index rejects the second insert → no double side-effects.
-        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        // Fast path for Stripe's normal retries; the unique index below is the real guarantee.
+        if (await _db.ProcessedStripeEvents.AsNoTracking().AnyAsync(e => e.EventId == eventId, ct))
+        {
+            _logger.LogInformation("Duplicate Stripe event {EventId} ignored", eventId);
+            return Ok(new { status = "duplicate" });
+        }
+
+        IDbContextTransaction? tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
+        var claimed = false;
+
         try
         {
+            // 1. Claim the event id. A concurrent delivery of the same event blocks here
+            //    until the first transaction finishes, then fails with a unique violation.
             _db.ProcessedStripeEvents.Add(ProcessedStripeEvent.Create(eventId, eventType, "ok"));
-            await _db.SaveChangesAsync(ct); // fails immediately on duplicate EventId
+            await _db.SaveChangesAsync(ct);
+            claimed = true;
 
+            // 2. Business effects, same transaction.
             switch (eventType)
             {
                 case "payment_intent.succeeded":
@@ -93,56 +154,85 @@ public class StripeWebhookController : ControllerBase
             }
 
             await _db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
             return Ok(new { status = "processed" });
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!claimed && IsDuplicateEventViolation(ex))
         {
-            await tx.RollbackAsync(ct);
-            // Unique EventId violation or other constraint – treat as already processed
-            if (await _db.ProcessedStripeEvents.AsNoTracking().AnyAsync(e => e.EventId == eventId, ct))
-            {
-                _logger.LogInformation("Duplicate Stripe event {EventId} ignored (constraint)", eventId);
-                return Ok(new { status = "duplicate" });
-            }
-            throw;
+            await RollbackAsync(tx);
+            _logger.LogInformation("Duplicate Stripe event {EventId} ignored (concurrent delivery)", eventId);
+            return Ok(new { status = "duplicate" });
         }
         catch (Exception ex)
         {
-            await tx.RollbackAsync(ct);
+            await RollbackAsync(tx);
+            // Nothing was committed, including the claim, so Stripe's retry runs it again.
             _logger.LogError(ex, "Error processing Stripe event {EventId} type={Type}", eventId, eventType);
-            // Transient → 500 so Stripe retries. Do NOT mark processed.
-            return StatusCode(500);
+            return StatusCode(StatusCodes.Status500InternalServerError);
+        }
+        finally
+        {
+            if (tx is not null) await tx.DisposeAsync();
         }
     }
+
+    private async Task RollbackAsync(IDbContextTransaction? tx)
+    {
+        if (tx is not null)
+            await tx.RollbackAsync(CancellationToken.None);
+        _db.ChangeTracker.Clear();
+    }
+
+    /// <summary>True only for a unique violation on ProcessedStripeEvents.EventId.</summary>
+    internal static bool IsDuplicateEventViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: ProcessedEventUniqueIndex
+        };
 
     private async Task OnPaymentSucceededAsync(object payload, CancellationToken ct)
     {
         var piId = ExtractPaymentIntentId(payload);
         if (string.IsNullOrEmpty(piId)) return;
 
-        var order = await _db.Orders
-            .Include(o => o.VendorOrders)
-            .FirstOrDefaultAsync(o => o.StripePaymentIntentId == piId, ct);
+        var order = await LockOrderByPaymentIntentAsync(piId, ct);
         if (order is null)
         {
             _logger.LogWarning("No order for PaymentIntent {PiId}", piId);
             return;
         }
 
-        if (order.Status == OrderStatus.Paid || order.Status == OrderStatus.Processing)
-            return; // already handled
+        if (order.Status == OrderStatus.Cancelled)
+        {
+            // Money arrived for an order whose stock was already given back. Retrying cannot
+            // fix that, so the event is recorded and the order is flagged for a refund.
+            _logger.LogError(
+                "PAYMENT FOR CANCELLED ORDER: order {OrderNumber} ({OrderId}), PaymentIntent {PiId}. " +
+                "Stock was released; refund or fulfil manually.",
+                order.OrderNumber, order.Id, piId);
+            return;
+        }
 
+        if (order.Status != OrderStatus.PendingPayment)
+            return; // already paid / further along: nothing to do
+
+        // 1. Inventory first: turn every hold into a sale. Holds are confirmed, never released,
+        //    on this path; releasing them first would hand the sold stock back to the shelf.
+        var inventory = await _inventory.ConfirmByOrderAsync(order.Id, ct);
+        if (inventory.HasReleasedHolds)
+        {
+            _logger.LogError(
+                "PAID ORDER WITH RELEASED HOLDS: order {OrderNumber} ({OrderId}) has {Count} hold(s) that were " +
+                "released before payment: {ReservationIds}. Check stock before fulfilment.",
+                order.OrderNumber, order.Id, inventory.ReleasedReservationIds.Count,
+                string.Join(", ", inventory.ReleasedReservationIds));
+        }
+
+        // 2. Then the order.
         order.MarkPaid();
-        await _inventory.ReleaseByOrderAsync(order.Id, ct); // confirm path: release hold records after confirm sale ideally
-        // Confirm inventory was already reserved; confirm each reservation
-        var reservations = await _db.InventoryReservations
-            .Where(r => r.OrderId == order.Id && !r.IsConfirmed && !r.IsReleased)
-            .ToListAsync(ct);
-        foreach (var r in reservations)
-            await _inventory.ConfirmAsync(r.Id, ct);
 
-        // Enqueue transfers per vendor order via Outbox
+        // 3. Payouts and ledger, via the outbox, in the same transaction.
         foreach (var vo in order.VendorOrders)
         {
             var boutique = await _db.Boutiques.AsNoTracking().FirstOrDefaultAsync(b => b.Id == vo.BoutiqueId, ct);
@@ -156,7 +246,6 @@ public class StripeWebhookController : ControllerBase
                 boutique.StripeAccountId, amountCents, "usd", order.OrderNumber, key, vo.Id));
             _db.OutboxMessages.Add(OutboxMessage.Create(OutboxTypes.StripeTransfer, payloadJson, key));
 
-            // Ledger sale entry
             _db.VendorLedgerEntries.Add(VendorLedgerEntry.Create(
                 vo.BoutiqueId, LedgerTransactionType.Sale, vo.Subtotal, vo.Id, order.Id,
                 notes: "Sale", idempotencyKey: $"ledger-sale-{vo.Id:N}"));
@@ -164,8 +253,7 @@ public class StripeWebhookController : ControllerBase
                 vo.BoutiqueId, LedgerTransactionType.Commission, -vo.CommissionAmount, vo.Id, order.Id,
                 notes: "Platform commission", idempotencyKey: $"ledger-comm-{vo.Id:N}"));
         }
-
-        // SaveChanges deferred to ProcessEventAsync transaction
+        // SaveChanges + commit happen in ProcessEventAsync.
     }
 
     private async Task OnPaymentFailedAsync(object payload, CancellationToken ct)
@@ -173,13 +261,29 @@ public class StripeWebhookController : ControllerBase
         var piId = ExtractPaymentIntentId(payload);
         if (string.IsNullOrEmpty(piId)) return;
 
-        var order = await _db.Orders.FirstOrDefaultAsync(o => o.StripePaymentIntentId == piId, ct);
+        var order = await LockOrderByPaymentIntentAsync(piId, ct);
         if (order is null) return;
-        if (order.Status is OrderStatus.Paid or OrderStatus.Refunded) return;
+        if (order.Status != OrderStatus.PendingPayment) return;
 
         order.MarkFailedOrCancelled();
         await _inventory.ReleaseByOrderAsync(order.Id, ct);
-        // SaveChanges deferred to ProcessEventAsync transaction
+    }
+
+    /// <summary>
+    /// Locks the order row so a "succeeded" and a "failed" event for the same PaymentIntent
+    /// (different event ids) cannot both act on the order at the same time.
+    /// </summary>
+    private async Task<Order?> LockOrderByPaymentIntentAsync(string piId, CancellationToken ct)
+    {
+        if (_db.Database.IsRelational())
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"Orders\" WHERE \"StripePaymentIntentId\" = {piId} FOR UPDATE", ct);
+        }
+
+        return await _db.Orders
+            .Include(o => o.VendorOrders)
+            .FirstOrDefaultAsync(o => o.StripePaymentIntentId == piId, ct);
     }
 
     private async Task OnAccountUpdatedAsync(object payload, CancellationToken ct)
@@ -210,19 +314,20 @@ public class StripeWebhookController : ControllerBase
         var boutique = await _db.Boutiques.FirstOrDefaultAsync(b => b.StripeAccountId == accountId, ct);
         if (boutique is null) return;
         boutique.UpdateStripeStatus(accountId, detailsSubmitted, chargesEnabled, payoutsEnabled);
-        // SaveChanges deferred to ProcessEventAsync transaction
     }
 
     private static string? ExtractPaymentIntentId(object payload)
     {
         if (payload is Stripe.Event ev && ev.Data.Object is Stripe.PaymentIntent pi)
             return pi.Id;
-        if (payload is JsonElement el)
-        {
-            if (el.TryGetProperty("data", out var data) && data.TryGetProperty("object", out var obj)
-                && obj.TryGetProperty("id", out var id))
-                return id.GetString();
-        }
+        if (payload is JsonElement el
+            && el.TryGetProperty("data", out var data)
+            && data.TryGetProperty("object", out var obj)
+            && obj.TryGetProperty("id", out var id))
+            return id.GetString();
         return null;
     }
+
+    private static string? FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
 }

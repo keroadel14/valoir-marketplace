@@ -1,133 +1,82 @@
 using FluentAssertions;
 using StackExchange.Redis;
+using Valoir.Infrastructure.Services;
 using Valoir.IntegrationTests.Infrastructure;
+using Valoir.IntegrationTests.Inventory;
 using Xunit;
 
 namespace Valoir.IntegrationTests.Redis;
 
+/// <summary>
+/// Redis is a mirror of PostgreSQL. These tests check that the mirror follows the
+/// database, and that Redis being down never breaks a checkout.
+/// </summary>
 [Collection("PostgresRedis")]
 public class RedisInventoryConcurrencyTests
 {
     private readonly PostgresRedisFixture _fx;
     public RedisInventoryConcurrencyTests(PostgresRedisFixture fx) => _fx = fx;
 
-    private const string ReserveLua = """
-        local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-        local requested = tonumber(ARGV[1])
-        local available = tonumber(ARGV[2])
-        local ttl = tonumber(ARGV[3])
-
-        if (current + requested) > available then
-            return -1
-        end
-
-        local reserved = redis.call('INCRBY', KEYS[1], requested)
-        if reserved > available then
-            redis.call('DECRBY', KEYS[1], requested)
-            return -1
-        end
-
-        redis.call('EXPIRE', KEYS[1], ttl)
-        return reserved
-        """;
-
-    private const string DecrementLua = """
-        local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-        local decr = tonumber(ARGV[1])
-        if current <= 0 then
-            redis.call('SET', KEYS[1], '0')
-            return 0
-        end
-        local updated = redis.call('DECRBY', KEYS[1], decr)
-        if updated < 0 then
-            redis.call('SET', KEYS[1], '0')
-            return 0
-        end
-        return updated
-        """;
-
     [Fact]
-    public async Task ConcurrentLuaReserves_NeverExceedStock()
+    public async Task Mirror_FollowsDatabase_ThroughReserveConfirmRelease()
     {
-        if (!_fx.IsReady) return;
-
+        if (!_fx.IsRedisReady) return;
         await using var mux = await ConnectionMultiplexer.ConnectAsync(_fx.RedisConnectionString);
-        var db = mux.GetDatabase();
-        var stock = 10;
-        var reservedKey = $"test:inv:reserved:{Guid.NewGuid():N}";
+        var redis = mux.GetDatabase();
+        await using var db = await _fx.CreateMigratedContextAsync();
 
-        var tasks = Enumerable.Range(0, 50).Select(async _ =>
-        {
-            var r = (long)await db.ScriptEvaluateAsync(
-                ReserveLua,
-                new RedisKey[] { reservedKey },
-                new RedisValue[] { 1, stock, 60 });
-            return r > 0;
-        });
+        var variantId = await InventoryTestData.SeedVariantAsync(db, stock: 10);
+        var paidOrder = await InventoryTestData.SeedOrderAsync(db);
+        var cancelledOrder = await InventoryTestData.SeedOrderAsync(db);
+        var service = new RedisInventoryReservationService(db, mux);
 
-        var results = await Task.WhenAll(tasks);
-        var success = results.Count(x => x);
-        success.Should().Be(stock);
-        var final = (long)(await db.StringGetAsync(reservedKey));
-        final.Should().Be(stock);
-        await db.KeyDeleteAsync(reservedKey);
+        await service.ReserveAsync(variantId, paidOrder, 3, TimeSpan.FromMinutes(10));
+        await service.ReserveAsync(variantId, cancelledOrder, 2, TimeSpan.FromMinutes(10));
+        ((int)await redis.StringGetAsync(RedisInventoryReservationService.ReservedKey(variantId))).Should().Be(5);
+        ((int)await redis.StringGetAsync(RedisInventoryReservationService.HoldKey(variantId, paidOrder))).Should().Be(3);
+
+        await service.ConfirmByOrderAsync(paidOrder);
+        ((int)await redis.StringGetAsync(RedisInventoryReservationService.ReservedKey(variantId))).Should().Be(2);
+        (await redis.KeyExistsAsync(RedisInventoryReservationService.HoldKey(variantId, paidOrder))).Should().BeFalse();
+
+        await service.ReleaseByOrderAsync(cancelledOrder);
+        (await redis.KeyExistsAsync(RedisInventoryReservationService.ReservedKey(variantId))).Should().BeFalse();
     }
 
     [Fact]
-    public async Task ConcurrentLuaReserves_WithPriorSales_UsesAvailableStockNotInitialStock()
+    public async Task StaleMirror_IsOverwrittenByNextWrite()
     {
-        if (!_fx.IsReady) return;
-
+        if (!_fx.IsRedisReady) return;
         await using var mux = await ConnectionMultiplexer.ConnectAsync(_fx.RedisConnectionString);
-        var db = mux.GetDatabase();
+        var redis = mux.GetDatabase();
+        await using var db = await _fx.CreateMigratedContextAsync();
 
-        // Scenario: Initial stock was 10, but 8 were already sold.
-        // Available stock is strictly 2.
-        var availableStock = 2;
-        var reservedKey = $"test:inv:reserved:{Guid.NewGuid():N}";
+        var variantId = await InventoryTestData.SeedVariantAsync(db, stock: 10);
+        await redis.StringSetAsync(RedisInventoryReservationService.ReservedKey(variantId), 999);
 
-        var tasks = Enumerable.Range(0, 20).Select(async _ =>
-        {
-            var r = (long)await db.ScriptEvaluateAsync(
-                ReserveLua,
-                new RedisKey[] { reservedKey },
-                new RedisValue[] { 1, availableStock, 60 });
-            return r > 0;
-        });
+        var orderId = await InventoryTestData.SeedOrderAsync(db);
+        await new RedisInventoryReservationService(db, mux).ReserveAsync(variantId, orderId, 1, TimeSpan.FromMinutes(10));
 
-        var results = await Task.WhenAll(tasks);
-        var successfulReservations = results.Count(x => x);
-
-        // Crucial guarantee: Must reserve exactly availableStock (2), never the original 10!
-        successfulReservations.Should().Be(availableStock);
-        var finalReserved = (long)(await db.StringGetAsync(reservedKey));
-        finalReserved.Should().Be(availableStock);
-
-        await db.KeyDeleteAsync(reservedKey);
+        ((int)await redis.StringGetAsync(RedisInventoryReservationService.ReservedKey(variantId))).Should().Be(1);
     }
 
     [Fact]
-    public async Task DecrementLua_NeverDropsCounterBelowZero()
+    public async Task RedisDown_CheckoutStillWorks()
     {
         if (!_fx.IsReady) return;
+        // Nothing listens on this port; abortConnect=false gives a multiplexer whose calls fail.
+        await using var deadMux = await ConnectionMultiplexer.ConnectAsync(
+            "127.0.0.1:1,abortConnect=false,connectTimeout=200,syncTimeout=200,asyncTimeout=200");
+        await using var db = await _fx.CreateMigratedContextAsync();
 
-        await using var mux = await ConnectionMultiplexer.ConnectAsync(_fx.RedisConnectionString);
-        var db = mux.GetDatabase();
-        var reservedKey = $"test:inv:reserved:{Guid.NewGuid():N}";
+        var variantId = await InventoryTestData.SeedVariantAsync(db, stock: 4);
+        var orderId = await InventoryTestData.SeedOrderAsync(db);
+        var service = new RedisInventoryReservationService(db, deadMux);
 
-        // Set counter to 2
-        await db.StringSetAsync(reservedKey, 2);
+        await service.ReserveAsync(variantId, orderId, 2, TimeSpan.FromMinutes(10));
+        (await InventoryTestData.ReadVariantAsync(db, variantId)).Should().Be((4, 2));
 
-        // Decrement by 5 (exceeds current 2)
-        var result = (long)await db.ScriptEvaluateAsync(
-            DecrementLua,
-            new RedisKey[] { reservedKey },
-            new RedisValue[] { 5 });
-
-        result.Should().Be(0);
-        var finalVal = (long)(await db.StringGetAsync(reservedKey));
-        finalVal.Should().Be(0);
-
-        await db.KeyDeleteAsync(reservedKey);
+        await service.ConfirmByOrderAsync(orderId);
+        (await InventoryTestData.ReadVariantAsync(db, variantId)).Should().Be((2, 0));
     }
 }

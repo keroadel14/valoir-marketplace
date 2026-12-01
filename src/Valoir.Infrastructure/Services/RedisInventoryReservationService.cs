@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using StackExchange.Redis;
 using Valoir.Application.Common.Interfaces;
 using Valoir.Domain.Entities;
@@ -8,63 +10,70 @@ using Valoir.Infrastructure.Persistence;
 namespace Valoir.Infrastructure.Services;
 
 /// <summary>
-/// Atomic inventory reservation service backed by Redis Lua script + durable PostgreSQL records.
-/// Ensures strict concurrency control and consistency between Redis and relational database.
+/// Inventory holds for checkout.
+///
+/// Who decides: PostgreSQL. Every reserve / confirm / release locks the affected rows
+/// with SELECT ... FOR UPDATE inside a transaction and checks the state after the lock,
+/// so two requests can never hold, sell or release the same units twice.
+///
+/// What Redis does: it mirrors the committed numbers (a per-variant reserved counter and
+/// a per-order hold key with a TTL) for fast reads. Redis is written after the database
+/// work and always receives the absolute value from PostgreSQL, never an increment, so:
+///   - a Redis failure never fails or rolls back a checkout (it is logged instead);
+///   - there is nothing to compensate, and a stale value is overwritten by the next
+///     write for that variant.
+///
+/// Lock order, to avoid deadlocks: reservation rows first (sorted by VariantId, Id),
+/// then variant rows in the same order. Reserve only locks the variant row.
+///
 /// Key patterns:
-/// - Active holds: inv:hold:{variantId}:{orderId}
-/// - Reserved aggregate: inv:reserved:{variantId}
+///   inv:hold:{variantId}:{orderId}  quantity held by one order (expires with the hold)
+///   inv:reserved:{variantId}        total quantity currently held for the variant
 /// </summary>
 public class RedisInventoryReservationService : IInventoryReservationService
 {
-    private readonly IConnectionMultiplexer? _redis;
-    private readonly ValoirDbContext _db;
-    private readonly IDatabase? _dbRedis;
+    private static readonly TimeSpan DefaultHold = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan RedisGrace = TimeSpan.FromMinutes(1);
 
-    // Lua script: Atomically increments reservation counter ONLY IF new total <= available stock.
-    // Keys: [1] inv:reserved:{variantId}
-    // Args: [1] quantity, [2] availableStock, [3] ttlSeconds
-    private const string ReserveLuaScript = """
-        local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-        local requested = tonumber(ARGV[1])
-        local available = tonumber(ARGV[2])
-        local ttl = tonumber(ARGV[3])
+    // KEYS[1] reserved counter, KEYS[2] hold key
+    // ARGV[1] reserved total from PostgreSQL, ARGV[2] hold quantity, ARGV[3] ttl seconds
+    private const string MirrorReserveLua = """
+        redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
+        redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+        return tonumber(ARGV[1])
+        """;
 
-        if (current + requested) > available then
-            return -1
+    // KEYS[1] reserved counter, KEYS[2] hold key
+    // ARGV[1] reserved total from PostgreSQL after confirm/release, ARGV[2] ttl seconds
+    private const string MirrorFinishLua = """
+        redis.call('DEL', KEYS[2])
+        local reserved = tonumber(ARGV[1])
+        if reserved <= 0 then
+            redis.call('DEL', KEYS[1])
+        else
+            redis.call('SET', KEYS[1], reserved, 'EX', tonumber(ARGV[2]))
         end
-
-        local reserved = redis.call('INCRBY', KEYS[1], requested)
-        if reserved > available then
-            redis.call('DECRBY', KEYS[1], requested)
-            return -1
-        end
-
-        redis.call('EXPIRE', KEYS[1], ttl)
         return reserved
         """;
 
-    // Lua script: Decrements reserved counter safely without dropping below 0
-    private const string DecrementLuaScript = """
-        local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-        local decr = tonumber(ARGV[1])
-        if current <= 0 then
-            redis.call('SET', KEYS[1], '0')
-            return 0
-        end
-        local updated = redis.call('DECRBY', KEYS[1], decr)
-        if updated < 0 then
-            redis.call('SET', KEYS[1], '0')
-            return 0
-        end
-        return updated
-        """;
+    private readonly ValoirDbContext _db;
+    private readonly IDatabase? _redis;
+    private readonly ILogger<RedisInventoryReservationService> _logger;
 
-    public RedisInventoryReservationService(ValoirDbContext db, IConnectionMultiplexer? redis = null)
+    public RedisInventoryReservationService(
+        ValoirDbContext db,
+        IConnectionMultiplexer? redis = null,
+        ILogger<RedisInventoryReservationService>? logger = null)
     {
         _db = db;
-        _redis = redis;
-        _dbRedis = redis?.GetDatabase();
+        _redis = redis?.GetDatabase();
+        _logger = logger ?? NullLogger<RedisInventoryReservationService>.Instance;
     }
+
+    public static string HoldKey(Guid variantId, Guid orderId) => $"inv:hold:{variantId}:{orderId}";
+    public static string ReservedKey(Guid variantId) => $"inv:reserved:{variantId}";
+
+    // ------------------------------------------------------------------ Reserve
 
     public async Task<Guid> ReserveAsync(
         Guid variantId,
@@ -75,172 +84,280 @@ public class RedisInventoryReservationService : IInventoryReservationService
     {
         if (quantity <= 0)
             throw new DomainException("Reservation quantity must be positive.");
-
         if (ttl <= TimeSpan.Zero)
-            ttl = TimeSpan.FromMinutes(10);
+            ttl = DefaultHold;
 
-        // 1. If using a relational database (PostgreSQL), lock the variant row to prevent concurrent DB race conditions
-        ProductVariant? variant;
-        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? tx = null;
+        var mirror = new List<RedisMirror>();
 
-        if (_db.Database.IsRelational())
+        var reservationId = await InTransactionAsync(async () =>
         {
-            tx = await _db.Database.BeginTransactionAsync(ct);
-            variant = await _db.ProductVariants
-                .FromSqlInterpolated($"SELECT * FROM \"ProductVariants\" WHERE \"Id\" = {variantId} FOR UPDATE")
-                .FirstOrDefaultAsync(ct);
-        }
-        else
-        {
-            // InMemory or testing provider fallback
-            variant = await _db.ProductVariants.FirstOrDefaultAsync(v => v.Id == variantId, ct);
-        }
+            var variant = await LockVariantAsync(variantId, ct)
+                ?? throw new DomainException("Variant not found.");
 
-        if (variant is null)
-        {
-            if (tx is not null) await tx.RollbackAsync(ct);
-            throw new DomainException("Variant not found.");
-        }
+            // Checked after the row lock: no other transaction can change these numbers now.
+            if (variant.AvailableQuantity < quantity)
+                throw new DomainException(
+                    $"Insufficient stock for SKU {variant.Sku}. Available: {variant.AvailableQuantity}");
 
-        // Validate available quantity (StockQuantity - ReservedQuantity)
-        if (variant.AvailableQuantity < quantity)
-        {
-            if (tx is not null) await tx.RollbackAsync(ct);
-            throw new DomainException($"Insufficient stock for SKU {variant.Sku}. Available: {variant.AvailableQuantity}");
-        }
-
-        var redisKey = $"inv:hold:{variantId}:{orderId}";
-        var reservedKey = $"inv:reserved:{variantId}";
-        var redisReserved = false;
-
-        // 2. Atomic Redis check and hold if Redis is configured
-        if (_dbRedis is not null)
-        {
-            var ttlSeconds = (int)(ttl + TimeSpan.FromMinutes(1)).TotalSeconds;
-            // CRITICAL: Compare against variant.AvailableQuantity (actual remaining stock), NOT total StockQuantity!
-            var result = (long)await _dbRedis.ScriptEvaluateAsync(
-                ReserveLuaScript,
-                new RedisKey[] { reservedKey },
-                new RedisValue[] { quantity, variant.AvailableQuantity, ttlSeconds });
-
-            if (result < 0)
-            {
-                if (tx is not null) await tx.RollbackAsync(ct);
-                throw new DomainException($"Concurrent reservation exceeded available stock for SKU {variant.Sku}.");
-            }
-
-            redisReserved = true;
-            await _dbRedis.StringSetAsync(redisKey, quantity, ttl);
-        }
-
-        // 3. Persist reservation to database with compensating rollback in case of failure
-        try
-        {
             variant.Reserve(quantity);
-            var reservation = InventoryReservation.Create(
-                variantId,
-                orderId,
-                quantity,
-                DateTime.UtcNow.Add(ttl),
-                redisKey);
 
+            var holdKey = HoldKey(variantId, orderId);
+            var reservation = InventoryReservation.Create(
+                variantId, orderId, quantity, DateTime.UtcNow.Add(ttl), holdKey);
             _db.InventoryReservations.Add(reservation);
+
             await _db.SaveChangesAsync(ct);
 
-            if (tx is not null)
-            {
-                await tx.CommitAsync(ct);
-            }
-
+            mirror.Add(RedisMirror.Reserve(variantId, holdKey, variant.ReservedQuantity, quantity, ttl + RedisGrace));
             return reservation.Id;
-        }
-        catch
-        {
-            // Compensating action: If DB commit fails, roll back the Redis reservation to maintain strict consistency
-            if (redisReserved && _dbRedis is not null)
-            {
-                try
-                {
-                    await _dbRedis.KeyDeleteAsync(redisKey);
-                    await _dbRedis.ScriptEvaluateAsync(
-                        DecrementLuaScript,
-                        new RedisKey[] { reservedKey },
-                        new RedisValue[] { quantity });
-                }
-                catch
-                {
-                    // Suppress compensation error so the root exception is thrown
-                }
-            }
+        }, ct);
 
-            if (tx is not null)
-            {
-                await tx.RollbackAsync(ct);
-            }
-
-            throw;
-        }
+        await ApplyMirrorAsync(mirror);
+        return reservationId;
     }
+
+    // ------------------------------------------------------------------ Confirm
 
     public async Task ConfirmAsync(Guid reservationId, CancellationToken ct = default)
     {
-        var reservation = await _db.InventoryReservations.FirstOrDefaultAsync(r => r.Id == reservationId, ct)
-            ?? throw new DomainException("Reservation not found.");
+        var mirror = new List<RedisMirror>();
 
-        if (reservation.IsReleased || reservation.IsConfirmed) return;
-
-        var variant = await _db.ProductVariants.FirstOrDefaultAsync(v => v.Id == reservation.VariantId, ct)
-            ?? throw new DomainException("Variant not found.");
-
-        variant.ConfirmSale(reservation.Quantity);
-        reservation.Confirm();
-
-        if (_dbRedis is not null && !string.IsNullOrEmpty(reservation.RedisKey))
+        await InTransactionAsync(async () =>
         {
-            await _dbRedis.KeyDeleteAsync(reservation.RedisKey);
-            var reservedKey = $"inv:reserved:{reservation.VariantId}";
-            await _dbRedis.ScriptEvaluateAsync(
-                DecrementLuaScript,
-                new RedisKey[] { reservedKey },
-                new RedisValue[] { reservation.Quantity });
-        }
+            var reservation = await LockReservationAsync(reservationId, ct)
+                ?? throw new DomainException("Reservation not found.");
 
-        await _db.SaveChangesAsync(ct);
+            if (reservation.IsConfirmed) return 0;                 // retry of a finished call
+            if (reservation.IsReleased)
+                throw new ReservationAlreadyReleasedException(reservation.Id);
+
+            var variant = await LockVariantAsync(reservation.VariantId, ct)
+                ?? throw new DomainException("Variant not found.");
+
+            variant.ConfirmSale(reservation.Quantity);
+            reservation.Confirm();
+            await _db.SaveChangesAsync(ct);
+
+            mirror.Add(RedisMirror.Finish(reservation, variant.ReservedQuantity));
+            return 0;
+        }, ct);
+
+        await ApplyMirrorAsync(mirror);
     }
+
+    public async Task<OrderInventoryConfirmation> ConfirmByOrderAsync(Guid orderId, CancellationToken ct = default)
+    {
+        var mirror = new List<RedisMirror>();
+
+        var result = await InTransactionAsync(async () =>
+        {
+            var reservations = await LockOrderReservationsAsync(orderId, ct);
+            var confirmed = 0;
+            var alreadyConfirmed = 0;
+            var released = new List<Guid>();
+
+            foreach (var reservation in reservations)
+            {
+                if (reservation.IsConfirmed) { alreadyConfirmed++; continue; }
+                if (reservation.IsReleased) { released.Add(reservation.Id); continue; }
+
+                var variant = await LockVariantAsync(reservation.VariantId, ct)
+                    ?? throw new DomainException($"Variant {reservation.VariantId} not found.");
+
+                variant.ConfirmSale(reservation.Quantity);
+                reservation.Confirm();
+                confirmed++;
+                mirror.Add(RedisMirror.Finish(reservation, variant.ReservedQuantity));
+            }
+
+            if (confirmed > 0)
+                await _db.SaveChangesAsync(ct);
+
+            return new OrderInventoryConfirmation(confirmed, alreadyConfirmed, released);
+        }, ct);
+
+        await ApplyMirrorAsync(mirror);
+        return result;
+    }
+
+    // ------------------------------------------------------------------ Release
 
     public async Task ReleaseAsync(Guid reservationId, CancellationToken ct = default)
     {
-        var reservation = await _db.InventoryReservations.FirstOrDefaultAsync(r => r.Id == reservationId, ct)
-            ?? throw new DomainException("Reservation not found.");
+        var mirror = new List<RedisMirror>();
 
-        if (reservation.IsReleased || reservation.IsConfirmed) return;
-
-        var variant = await _db.ProductVariants.FirstOrDefaultAsync(v => v.Id == reservation.VariantId, ct);
-        variant?.ReleaseReservation(reservation.Quantity);
-        reservation.Release();
-
-        if (_dbRedis is not null && !string.IsNullOrEmpty(reservation.RedisKey))
+        await InTransactionAsync(async () =>
         {
-            await _dbRedis.KeyDeleteAsync(reservation.RedisKey);
-            var reservedKey = $"inv:reserved:{reservation.VariantId}";
-            await _dbRedis.ScriptEvaluateAsync(
-                DecrementLuaScript,
-                new RedisKey[] { reservedKey },
-                new RedisValue[] { reservation.Quantity });
-        }
+            var reservation = await LockReservationAsync(reservationId, ct)
+                ?? throw new DomainException("Reservation not found.");
 
-        await _db.SaveChangesAsync(ct);
+            // Released: nothing to do. Confirmed: the stock is sold, releasing it would oversell.
+            if (!reservation.IsActive) return 0;
+
+            var variant = await LockVariantAsync(reservation.VariantId, ct);
+            variant?.ReleaseReservation(reservation.Quantity);
+            reservation.Release();
+            await _db.SaveChangesAsync(ct);
+
+            if (variant is not null)
+                mirror.Add(RedisMirror.Finish(reservation, variant.ReservedQuantity));
+            return 0;
+        }, ct);
+
+        await ApplyMirrorAsync(mirror);
     }
 
     public async Task ReleaseByOrderAsync(Guid orderId, CancellationToken ct = default)
     {
-        var reservations = await _db.InventoryReservations
-            .Where(r => r.OrderId == orderId && !r.IsReleased && !r.IsConfirmed)
-            .ToListAsync(ct);
+        var mirror = new List<RedisMirror>();
 
-        foreach (var r in reservations)
+        await InTransactionAsync(async () =>
         {
-            await ReleaseAsync(r.Id, ct);
+            var reservations = await LockOrderReservationsAsync(orderId, ct);
+            var changed = false;
+
+            foreach (var reservation in reservations.Where(r => r.IsActive))
+            {
+                var variant = await LockVariantAsync(reservation.VariantId, ct);
+                variant?.ReleaseReservation(reservation.Quantity);
+                reservation.Release();
+                changed = true;
+
+                if (variant is not null)
+                    mirror.Add(RedisMirror.Finish(reservation, variant.ReservedQuantity));
+            }
+
+            if (changed)
+                await _db.SaveChangesAsync(ct);
+            return 0;
+        }, ct);
+
+        await ApplyMirrorAsync(mirror);
+    }
+
+    // ------------------------------------------------------------------ Transactions & locks
+
+    /// <summary>
+    /// Joins the caller's transaction when one is open (the Stripe webhook opens one so the
+    /// event claim and every side effect commit together); otherwise opens and commits its own.
+    /// </summary>
+    private async Task<T> InTransactionAsync<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        if (!_db.Database.IsRelational() || _db.Database.CurrentTransaction is not null)
+            return await work();
+
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            var result = await work();
+            await tx.CommitAsync(ct);
+            return result;
         }
+        catch
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task<ProductVariant?> LockVariantAsync(Guid variantId, CancellationToken ct)
+    {
+        if (_db.Database.IsRelational())
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"ProductVariants\" WHERE \"Id\" = {variantId} FOR UPDATE", ct);
+            // The caller may have loaded this variant before the lock (checkout does);
+            // refresh it so we never decide on numbers read before we owned the row.
+            await RefreshTrackedAsync<ProductVariant>(v => v.Id == variantId, ct);
+        }
+
+        return await _db.ProductVariants.FirstOrDefaultAsync(v => v.Id == variantId, ct);
+    }
+
+    private async Task<InventoryReservation?> LockReservationAsync(Guid reservationId, CancellationToken ct)
+    {
+        if (_db.Database.IsRelational())
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"InventoryReservations\" WHERE \"Id\" = {reservationId} FOR UPDATE", ct);
+            await RefreshTrackedAsync<InventoryReservation>(r => r.Id == reservationId, ct);
+        }
+
+        return await _db.InventoryReservations.FirstOrDefaultAsync(r => r.Id == reservationId, ct);
+    }
+
+    private async Task<List<InventoryReservation>> LockOrderReservationsAsync(Guid orderId, CancellationToken ct)
+    {
+        if (_db.Database.IsRelational())
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"InventoryReservations\" WHERE \"OrderId\" = {orderId} ORDER BY \"VariantId\", \"Id\" FOR UPDATE",
+                ct);
+            await RefreshTrackedAsync<InventoryReservation>(r => r.OrderId == orderId, ct);
+        }
+
+        return await _db.InventoryReservations
+            .Where(r => r.OrderId == orderId)
+            .OrderBy(r => r.VariantId).ThenBy(r => r.Id)
+            .ToListAsync(ct);
+    }
+
+    private async Task RefreshTrackedAsync<T>(Func<T, bool> match, CancellationToken ct) where T : class
+    {
+        var stale = _db.ChangeTracker.Entries<T>()
+            .Where(e => e.State is EntityState.Unchanged or EntityState.Modified && match(e.Entity))
+            .ToList();
+
+        foreach (var entry in stale)
+            await entry.ReloadAsync(ct);
+    }
+
+    // ------------------------------------------------------------------ Redis mirror
+
+    private async Task ApplyMirrorAsync(IReadOnlyList<RedisMirror> writes)
+    {
+        if (_redis is null || writes.Count == 0) return;
+
+        foreach (var write in writes)
+        {
+            try
+            {
+                if (write.IsReserve)
+                {
+                    await _redis.ScriptEvaluateAsync(
+                        MirrorReserveLua,
+                        new RedisKey[] { ReservedKey(write.VariantId), write.HoldKey },
+                        new RedisValue[] { write.ReservedTotal, write.HoldQuantity, (int)write.Ttl.TotalSeconds });
+                }
+                else
+                {
+                    await _redis.ScriptEvaluateAsync(
+                        MirrorFinishLua,
+                        new RedisKey[] { ReservedKey(write.VariantId), write.HoldKey },
+                        new RedisValue[] { write.ReservedTotal, (int)write.Ttl.TotalSeconds });
+                }
+            }
+            catch (Exception ex) when (ex is RedisException or TimeoutException or ObjectDisposedException)
+            {
+                // The database already holds the correct numbers. Redis is only a mirror and the
+                // next write for this variant overwrites it with the absolute value again.
+                _logger.LogWarning(ex,
+                    "Redis inventory mirror failed for variant {VariantId} (hold key {HoldKey}). " +
+                    "PostgreSQL is correct; Redis will be corrected on the next write for this variant.",
+                    write.VariantId, write.HoldKey);
+            }
+        }
+    }
+
+    private sealed record RedisMirror(
+        bool IsReserve, Guid VariantId, string HoldKey, int ReservedTotal, int HoldQuantity, TimeSpan Ttl)
+    {
+        public static RedisMirror Reserve(Guid variantId, string holdKey, int reservedTotal, int quantity, TimeSpan ttl)
+            => new(true, variantId, holdKey, reservedTotal, quantity, ttl);
+
+        public static RedisMirror Finish(InventoryReservation reservation, int reservedTotal)
+            => new(false, reservation.VariantId,
+                reservation.RedisKey ?? RedisInventoryReservationService.HoldKey(reservation.VariantId, reservation.OrderId),
+                reservedTotal, 0, DefaultHold + RedisGrace);
     }
 }

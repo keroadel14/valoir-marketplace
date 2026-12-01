@@ -23,12 +23,37 @@ public interface IAdminAuditService
         CancellationToken ct = default);
 }
 
+/// <summary>
+/// Stock holds for checkout. Every method joins the caller's database transaction when
+/// one is open, otherwise it runs in its own. Confirm and Release are idempotent.
+/// </summary>
 public interface IInventoryReservationService
 {
     Task<Guid> ReserveAsync(Guid variantId, Guid orderId, int quantity, TimeSpan ttl, CancellationToken ct = default);
+
+    /// <summary>Confirms one hold. Throws ReservationAlreadyReleasedException if it was released.</summary>
     Task ConfirmAsync(Guid reservationId, CancellationToken ct = default);
+
     Task ReleaseAsync(Guid reservationId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Confirms every hold of a paid order. Holds that were already released are reported
+    /// back instead of throwing, so the payment can still be recorded and flagged.
+    /// </summary>
+    Task<OrderInventoryConfirmation> ConfirmByOrderAsync(Guid orderId, CancellationToken ct = default);
+
     Task ReleaseByOrderAsync(Guid orderId, CancellationToken ct = default);
+}
+
+/// <param name="Confirmed">Holds turned into sales by this call.</param>
+/// <param name="AlreadyConfirmed">Holds a previous call had already confirmed.</param>
+/// <param name="ReleasedReservationIds">Holds that were released before the payment arrived.</param>
+public sealed record OrderInventoryConfirmation(
+    int Confirmed,
+    int AlreadyConfirmed,
+    IReadOnlyList<Guid> ReleasedReservationIds)
+{
+    public bool HasReleasedHolds => ReleasedReservationIds.Count > 0;
 }
 
 public interface IStripeConnectService

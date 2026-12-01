@@ -4,6 +4,7 @@ using System.Text;
 using FluentValidation;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -13,19 +14,37 @@ using Valoir.Application.Common.Interfaces;
 using Valoir.Infrastructure.Identity;
 using Valoir.Infrastructure.Persistence;
 using Valoir.Infrastructure.Services;
+using Valoir.WebApi.HealthChecks;
 using Valoir.WebApi.Hubs;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Run as a one-off migration job: `dotnet Valoir.WebApi.dll --migrate`
+// (Docker: `docker compose run --rm migrate`). The web app itself never migrates on startup.
+var migrateOnly = args.Any(a => string.Equals(a, "--migrate", StringComparison.OrdinalIgnoreCase));
+
+var isDevOrTesting = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
+
+// Empty strings in appsettings must not hide environment variables, so pick the first non-empty value.
+static string? FirstNonEmpty(params string?[] values) =>
+    values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+// Template values copied from .env.example / appsettings must never reach production.
+static bool LooksLikePlaceholder(string value) =>
+    value.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase)
+    || value.Contains("REPLACE_WITH", StringComparison.OrdinalIgnoreCase)
+    || value.Contains("DEV_ONLY", StringComparison.OrdinalIgnoreCase);
+
 // ==========================================
 // 1. Database Connection Configuration
 // ==========================================
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? Environment.GetEnvironmentVariable("VALOIR_DB_CONNECTION");
+var connectionString = FirstNonEmpty(
+    builder.Configuration.GetConnectionString("DefaultConnection"),
+    Environment.GetEnvironmentVariable("VALOIR_DB_CONNECTION"));
 
 if (string.IsNullOrWhiteSpace(connectionString))
 {
-    if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
+    if (isDevOrTesting)
     {
         connectionString = "Host=localhost;Database=valoir;Username=valoir;Password=valoir";
     }
@@ -33,8 +52,14 @@ if (string.IsNullOrWhiteSpace(connectionString))
     {
         throw new InvalidOperationException(
             "CRITICAL SECURITY CONFIGURATION: Database connection string is required in production. " +
-            "Please set 'ConnectionStrings:DefaultConnection' in configuration or the 'VALOIR_DB_CONNECTION' environment variable.");
+            "Please set 'ConnectionStrings__DefaultConnection' or the 'VALOIR_DB_CONNECTION' environment variable.");
     }
+}
+else if (!isDevOrTesting && LooksLikePlaceholder(connectionString))
+{
+    throw new InvalidOperationException(
+        "CRITICAL SECURITY CONFIGURATION: The database connection string still contains a template password (CHANGE_ME). " +
+        "Set a real password before running outside Development.");
 }
 
 builder.Services.AddDbContext<ValoirDbContext>(options =>
@@ -61,12 +86,13 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
 // ==========================================
 // 3. JWT & Authentication Configuration
 // ==========================================
-var jwtKey = builder.Configuration["Jwt:Key"]
-    ?? Environment.GetEnvironmentVariable("VALOIR_JWT_KEY");
+var jwtKey = FirstNonEmpty(
+    builder.Configuration["Jwt:Key"],
+    Environment.GetEnvironmentVariable("VALOIR_JWT_KEY"));
 
 if (string.IsNullOrWhiteSpace(jwtKey))
 {
-    if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
+    if (isDevOrTesting)
     {
         jwtKey = "DEV_ONLY_CHANGE_ME_TO_A_LONG_RANDOM_SECRET_KEY_32CHARS_MIN";
     }
@@ -74,14 +100,14 @@ if (string.IsNullOrWhiteSpace(jwtKey))
     {
         throw new InvalidOperationException(
             "CRITICAL SECURITY CONFIGURATION: A secure JWT key is required in production. " +
-            "Please configure 'Jwt:Key' in configuration or the 'VALOIR_JWT_KEY' environment variable.");
+            "Please configure 'Jwt__Key' or the 'VALOIR_JWT_KEY' environment variable.");
     }
 }
-else if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing") && jwtKey.Contains("DEV_ONLY", StringComparison.OrdinalIgnoreCase))
+else if (!isDevOrTesting && LooksLikePlaceholder(jwtKey))
 {
     throw new InvalidOperationException(
-        "CRITICAL SECURITY CONFIGURATION: The default development JWT key cannot be used in production. " +
-        "Please provide a strong, randomized secret key.");
+        "CRITICAL SECURITY CONFIGURATION: The JWT key is a template or development value. " +
+        "Please provide a strong, randomized secret key (at least 32 characters).");
 }
 
 if (jwtKey.Length < 32)
@@ -149,7 +175,9 @@ builder.Services.AddSingleton<ITokenService, JwtTokenService>();
 builder.Services.AddHostedService<OutboxProcessor>();
 builder.Services.AddSingleton<IRealtimeNotifier, Valoir.WebApi.Services.SignalRRealtimeNotifier>();
 
-var redisCs = builder.Configuration.GetConnectionString("Redis") ?? Environment.GetEnvironmentVariable("VALOIR_REDIS");
+var redisCs = FirstNonEmpty(
+    builder.Configuration.GetConnectionString("Redis"),
+    Environment.GetEnvironmentVariable("VALOIR_REDIS"));
 if (!string.IsNullOrWhiteSpace(redisCs))
 {
     builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisCs));
@@ -181,37 +209,48 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddSignalR();
-builder.Services.AddHealthChecks();
+// /health       -> liveness: the process is up (no dependencies checked)
+// /health/ready -> readiness: PostgreSQL (and Redis when configured) are reachable
+var healthChecks = builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("database", tags: new[] { "ready" });
+if (!string.IsNullOrWhiteSpace(redisCs))
+{
+    healthChecks.AddCheck<RedisHealthCheck>("redis", tags: new[] { "ready" });
+}
 
 // ==========================================
 // 7. CORS Configuration (Environment-specific)
 // ==========================================
+// Resolved eagerly so a missing value fails at startup, not on the first request.
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? builder.Configuration["VALOIR_ALLOWED_ORIGINS"]?
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    ?? Array.Empty<string>();
+
+if (!builder.Environment.IsDevelopment() && allowedOrigins.Length == 0
+    && !migrateOnly && !builder.Environment.IsEnvironment("Testing"))
+{
+    throw new InvalidOperationException(
+        "CRITICAL SECURITY CONFIGURATION: No CORS origins configured. " +
+        "Set 'VALOIR_ALLOWED_ORIGINS' (comma-separated, e.g. https://valoir.example.com).");
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
         if (builder.Environment.IsDevelopment())
         {
+            // Any localhost port (Vite 5173, preview 4173, ...) during local development only.
             policy.SetIsOriginAllowed(origin =>
-            {
-                if (string.IsNullOrEmpty(origin)) return false;
-                if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
-                {
-                    return uri.Host is "localhost" or "127.0.0.1";
-                }
-                return false;
-            })
+                Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+                && uri.Host is "localhost" or "127.0.0.1")
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials();
         }
         else
         {
-            var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-                ?? builder.Configuration["VALOIR_ALLOWED_ORIGINS"]?
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                ?? new[] { "https://valoir-marketplace.vercel.app" };
-
             policy.WithOrigins(allowedOrigins)
                 .AllowAnyHeader()
                 .AllowAnyMethod()
@@ -223,7 +262,46 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 // ==========================================
-// 8. Seeders Execution
+// 8a. Migration job (separate deployment step)
+// ==========================================
+if (migrateOnly)
+{
+    using var scope = app.Services.CreateScope();
+    var migrationLogger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Migrations");
+    var db = scope.ServiceProvider.GetRequiredService<ValoirDbContext>();
+
+    var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+    migrationLogger.LogInformation("Pending migrations: {Count} {Names}", pending.Count, string.Join(", ", pending));
+
+    await db.Database.MigrateAsync();
+    migrationLogger.LogInformation("Database is up to date.");
+
+    // Roles + SuperAdmin are idempotent, so the migration job is the natural place to seed them once.
+    await SuperAdminSeeder.SeedAsync(app.Services);
+    return;
+}
+
+// ==========================================
+// 8b. Startup guard: never run against an un-migrated database
+// ==========================================
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<ValoirDbContext>();
+    if (db.Database.IsRelational())
+    {
+        var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+        if (pending.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Database has {pending.Count} pending migration(s): {string.Join(", ", pending)}. " +
+                "Run the migration step first: `dotnet run --project src/Valoir.WebApi -- --migrate` " +
+                "or `docker compose run --rm migrate`.");
+        }
+    }
+}
+
+// ==========================================
+// 8c. Seeders Execution
 // ==========================================
 await SuperAdminSeeder.SeedAsync(app.Services);
 
@@ -254,7 +332,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 app.MapHub<MarketplaceHub>("/hubs/marketplace");
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
 
 app.Run();
 
