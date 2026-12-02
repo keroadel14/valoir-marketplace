@@ -103,7 +103,7 @@ public class ProcessSellerOrderHandler : IRequestHandler<ProcessSellerOrderComma
         var boutique = await _db.Boutiques.FirstOrDefaultAsync(b => b.OwnerUserId == uid, ct)
             ?? throw new DomainException("No boutique.");
         return await _db.VendorOrders.FirstOrDefaultAsync(v => v.Id == id && v.BoutiqueId == boutique.Id, ct)
-            ?? throw new DomainException("Order not found.");
+            ?? throw new NotFoundException("Order not found.");
     }
 }
 
@@ -119,7 +119,7 @@ public class ShipSellerOrderHandler : IRequestHandler<ShipSellerOrderCommand>
         var boutique = await _db.Boutiques.FirstOrDefaultAsync(b => b.OwnerUserId == uid, ct)
             ?? throw new DomainException("No boutique.");
         var vo = await _db.VendorOrders.FirstOrDefaultAsync(v => v.Id == request.VendorOrderId && v.BoutiqueId == boutique.Id, ct)
-            ?? throw new DomainException("Order not found.");
+            ?? throw new NotFoundException("Order not found.");
         vo.MarkShipped(request.TrackingNumber, request.Carrier);
 
         var order = await _db.Orders.FirstAsync(o => o.Id == vo.OrderId, ct);

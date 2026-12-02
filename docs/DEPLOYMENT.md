@@ -60,7 +60,12 @@ override `appsettings.json`. `appsettings.json` contains **no secrets and no pla
 | `Jwt__Issuer` / `Jwt__Audience`         | No  | Default `valoir.luxury` |
 | `VALOIR_ALLOWED_ORIGINS`                | Yes | Comma-separated frontend origins for CORS |
 | `ConnectionStrings__Redis`              | No  | Without it reservations use PostgreSQL only. Also `VALOIR_REDIS` |
-| `SuperAdmin__Email` / `SuperAdmin__Password` | No | Seeded by the migration job when both are set |
+| `SuperAdmin__Email` / `SuperAdmin__Password` | No | Give these to the **migration job only**. It creates the account once; an existing account with that email is never promoted |
+| `VALOIR_HTTPS_REDIRECT`                 | No  | Default `true` outside Development (308 redirect + HSTS). `false` only where TLS does not exist, like local Compose |
+| `VALOIR_HTTPS_PORT`                     | No  | Port used in the HTTPS redirect, default `443` |
+| `VALOIR_KNOWN_PROXIES`                  | No  | Comma-separated proxy IPs allowed to send `X-Forwarded-For` / `X-Forwarded-Proto` |
+| `VALOIR_KNOWN_NETWORKS`                 | No  | Same, as CIDR ranges, e.g. `10.0.0.0/8` |
+| `VALOIR_TRUST_ALL_PROXIES`              | No  | `true` for hosts whose load balancer IPs change (Render, Railway, Fly). Only safe when the container is reachable through that load balancer alone |
 | `Stripe__SecretKey` / `Stripe__WebhookSecret` | No | Empty = mock mode, no live payments |
 | `ASPNETCORE_ENVIRONMENT`                | —   | `Production` in the image. Demo data + Swagger: Development only |
 | `VITE_API_URL` (frontend, build time)   | No  | Default `/api/v1` |
@@ -73,7 +78,21 @@ The API refuses to start, with a `CRITICAL SECURITY CONFIGURATION` message, when
 - the connection string or JWT key is missing;
 - either still contains a template value (`CHANGE_ME`, `REPLACE_WITH`, `DEV_ONLY`);
 - the JWT key is shorter than 32 characters;
-- no CORS origins are configured.
+- no CORS origins are configured, or one of them has a wildcard or a path;
+- a proxy IP or network is malformed;
+- the migration job is given the development SuperAdmin password or a template value.
+
+### Reverse proxy and client IP
+
+Rate limiting and the audit log use the client IP. Behind a proxy that IP only reaches the API
+when the proxy is trusted (`VALOIR_KNOWN_PROXIES`, `VALOIR_KNOWN_NETWORKS` or
+`VALOIR_TRUST_ALL_PROXIES`). Raw `X-Forwarded-For` headers from untrusted callers are ignored.
+
+### Sessions
+
+Refresh tokens rotate on every use. A refresh token used a second time is treated as stolen and
+ends every session of that user. The frontend sends one refresh at a time for this reason.
+Suspending a user also ends their sessions and closes their realtime connection on its next reconnect.
 
 ## 5. Container image
 

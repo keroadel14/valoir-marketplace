@@ -19,8 +19,12 @@ public class JwtTokenService : ITokenService
     public JwtTokenService(IConfiguration config)
     {
         _config = config;
-        var key = config["Jwt:Key"] ?? Environment.GetEnvironmentVariable("VALOIR_JWT_KEY")
-            ?? "DEV_ONLY_CHANGE_ME_TO_A_LONG_RANDOM_SECRET_KEY_32CHARS_MIN";
+        // Program.cs resolves and validates the key (required, 32+ chars, no template outside
+        // Development) and writes it to Jwt:Key. No fallback here: a token service without a
+        // key must fail, never sign with a value anyone can read in the source.
+        var key = config["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(key) || key.Length < 32)
+            throw new InvalidOperationException("Jwt:Key is missing or shorter than 32 characters.");
         _key = Encoding.UTF8.GetBytes(key);
         _issuer = config["Jwt:Issuer"] ?? "valoir.luxury";
         _audience = config["Jwt:Audience"] ?? "valoir.luxury";

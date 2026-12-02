@@ -11,34 +11,68 @@ using Valoir.Infrastructure.Persistence;
 
 namespace Valoir.Infrastructure.Services;
 
+/// <summary>
+/// Who may suspend or reactivate whom:
+/// - nobody acts on their own account;
+/// - a SuperAdmin account is never suspended through the API;
+/// - only a SuperAdmin may suspend or reactivate an Admin (Admins cannot remove each other).
+/// </summary>
+internal static class AdminTargetRules
+{
+    public static async Task EnsureCanManageAsync(
+        UserManager<ApplicationUser> users, ICurrentUserService current, ApplicationUser target, string action)
+    {
+        var actorId = current.UserId ?? throw new UnauthorizedAccessException("Not authenticated.");
+        if (target.Id == actorId)
+            throw new ForbiddenException($"You cannot {action} your own account.");
+
+        if (await users.IsInRoleAsync(target, SuperAdminSeeder.SuperAdminRole))
+            throw new ForbiddenException($"A SuperAdmin account cannot be {action}ed here.");
+
+        if (await users.IsInRoleAsync(target, SuperAdminSeeder.AdminRole)
+            && !current.IsInRole(SuperAdminSeeder.SuperAdminRole))
+            throw new ForbiddenException($"Only a SuperAdmin can {action} an Admin account.");
+    }
+}
+
 public class SuspendUserHandler : IRequestHandler<SuspendUserCommand>
 {
     private readonly UserManager<ApplicationUser> _users;
     private readonly IAdminAuditService _audit;
+    private readonly ICurrentUserService _current;
+    private readonly ValoirDbContext _db;
 
-    public SuspendUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit)
+    public SuspendUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit,
+        ICurrentUserService current, ValoirDbContext db)
     {
         _users = users;
         _audit = audit;
+        _current = current;
+        _db = db;
     }
 
     public async Task Handle(SuspendUserCommand request, CancellationToken ct)
     {
         var user = await _users.FindByIdAsync(request.UserId.ToString())
-            ?? throw new DomainException("User not found.");
+            ?? throw new NotFoundException("User not found.");
 
-        if (await _users.IsInRoleAsync(user, SuperAdminSeeder.SuperAdminRole))
-            throw new DomainException("Cannot suspend a SuperAdmin account.");
+        await AdminTargetRules.EnsureCanManageAsync(_users, _current, user, "suspend");
 
         var prev = user.AccountStatus;
         user.AccountStatus = UserAccountStatus.Suspended;
         user.SuspendedAt = DateTime.UtcNow;
         user.SuspensionReason = request.Reason.Trim();
-        await _users.UpdateAsync(user);
+        var updated = await _users.UpdateAsync(user);
+        if (!updated.Succeeded)
+            throw new DomainException(string.Join("; ", updated.Errors.Select(e => e.Description)));
+
+        // Their refresh tokens stop working now; the current access token lapses within its lifetime
+        // (15 minutes) and open realtime connections close with it.
+        var revoked = await SessionRevocation.RevokeAllAsync(_db, user.Id, _current.IpAddress, ct);
 
         await _audit.LogAsync("User.Suspend", "User", user.Id,
             previousValue: new { Status = prev },
-            newValue: new { Status = user.AccountStatus },
+            newValue: new { Status = user.AccountStatus, RevokedSessions = revoked },
             reason: request.Reason, ct: ct);
     }
 }
@@ -47,23 +81,29 @@ public class ReactivateUserHandler : IRequestHandler<ReactivateUserCommand>
 {
     private readonly UserManager<ApplicationUser> _users;
     private readonly IAdminAuditService _audit;
+    private readonly ICurrentUserService _current;
 
-    public ReactivateUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit)
+    public ReactivateUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit, ICurrentUserService current)
     {
         _users = users;
         _audit = audit;
+        _current = current;
     }
 
     public async Task Handle(ReactivateUserCommand request, CancellationToken ct)
     {
         var user = await _users.FindByIdAsync(request.UserId.ToString())
-            ?? throw new DomainException("User not found.");
+            ?? throw new NotFoundException("User not found.");
+
+        await AdminTargetRules.EnsureCanManageAsync(_users, _current, user, "reactivate");
 
         var prev = user.AccountStatus;
         user.AccountStatus = UserAccountStatus.Active;
         user.SuspendedAt = null;
         user.SuspensionReason = null;
-        await _users.UpdateAsync(user);
+        var updated = await _users.UpdateAsync(user);
+        if (!updated.Succeeded)
+            throw new DomainException(string.Join("; ", updated.Errors.Select(e => e.Description)));
 
         await _audit.LogAsync("User.Reactivate", "User", user.Id,
             previousValue: new { Status = prev },

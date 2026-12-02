@@ -3,8 +3,9 @@
 #   cp .env.example .env        # then fill in the real values
 #   docker compose up -d --build
 #
-# The "migrate" service applies EF Core migrations once and exits.
-# The API only starts after it finished successfully.
+# The "migrate" service applies EF Core migrations, creates the roles and the SuperAdmin
+# account once, and exits. The API only starts after it finished successfully.
+# Only "migrate" receives the SuperAdmin password; the long-running API never does.
 
 name: valoir
 
@@ -16,8 +17,12 @@ x-api-environment: &api-environment
   Jwt__Issuer: ${JWT_ISSUER:-valoir.luxury}
   Jwt__Audience: ${JWT_AUDIENCE:-valoir.luxury}
   VALOIR_ALLOWED_ORIGINS: ${VALOIR_ALLOWED_ORIGINS:?Set VALOIR_ALLOWED_ORIGINS in .env}
-  SuperAdmin__Email: ${SUPERADMIN_EMAIL:-}
-  SuperAdmin__Password: ${SUPERADMIN_PASSWORD:-}
+  # Local stack runs on plain http://localhost, so there is no TLS to redirect to.
+  # On a real host behind TLS leave this unset (it defaults to true).
+  VALOIR_HTTPS_REDIRECT: ${VALOIR_HTTPS_REDIRECT:-false}
+  VALOIR_KNOWN_PROXIES: ${VALOIR_KNOWN_PROXIES:-}
+  VALOIR_KNOWN_NETWORKS: ${VALOIR_KNOWN_NETWORKS:-}
+  VALOIR_TRUST_ALL_PROXIES: ${VALOIR_TRUST_ALL_PROXIES:-false}
   Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
   Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
 
@@ -55,7 +60,10 @@ services:
     build: .
     image: valoir-api:local
     command: ["--migrate"]
-    environment: *api-environment
+    environment:
+      <<: *api-environment
+      SuperAdmin__Email: ${SUPERADMIN_EMAIL:-}
+      SuperAdmin__Password: ${SUPERADMIN_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy

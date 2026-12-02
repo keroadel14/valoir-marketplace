@@ -14,19 +14,39 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+// One refresh at a time. The server rotates refresh tokens and treats a token used twice as
+// stolen (it ends every session), so parallel 401s must share a single refresh request.
+let refreshing: Promise<string> | null = null
+
+function refreshAccessToken(refreshToken: string): Promise<string> {
+  if (!refreshing) {
+    refreshing = axios
+      .post(`${baseURL}/auth/refresh`, { refreshToken })
+      .then(({ data }) => {
+        useAuth.getState().setAuth(data)
+        return data.accessToken as string
+      })
+      .finally(() => {
+        refreshing = null
+      })
+  }
+  return refreshing
+}
+
 api.interceptors.response.use(
   (r) => r,
   async (error: AxiosError) => {
-    if (error.response?.status === 401) {
+    const config = error.config as (typeof error.config & { _retried?: boolean }) | undefined
+    const isAuthCall = config?.url?.includes('/auth/')
+
+    if (error.response?.status === 401 && config && !config._retried && !isAuthCall) {
       const refresh = useAuth.getState().user?.refreshToken
-      if (refresh && !error.config?.url?.includes('/auth/refresh')) {
+      if (refresh) {
+        config._retried = true
         try {
-          const { data } = await axios.post(`${baseURL}/auth/refresh`, { refreshToken: refresh })
-          useAuth.getState().setAuth(data)
-          if (error.config) {
-            error.config.headers.Authorization = `Bearer ${data.accessToken}`
-            return api.request(error.config)
-          }
+          const accessToken = await refreshAccessToken(refresh)
+          config.headers.Authorization = `Bearer ${accessToken}`
+          return api.request(config)
         } catch {
           useAuth.getState().logout()
         }
@@ -38,8 +58,14 @@ api.interceptors.response.use(
 
 export function getErrorMessage(err: unknown): string {
   if (axios.isAxiosError(err)) {
-    const d = err.response?.data as { title?: string; detail?: string; message?: string } | string
+    const d = err.response?.data as
+      | { title?: string; detail?: string; message?: string; errors?: Record<string, string[]> }
+      | string
     if (typeof d === 'string') return d
+    if (d?.errors) {
+      const first = Object.values(d.errors).flat()[0]
+      if (first) return first
+    }
     return d?.detail || d?.title || d?.message || err.message
   }
   if (err instanceof Error) return err.message

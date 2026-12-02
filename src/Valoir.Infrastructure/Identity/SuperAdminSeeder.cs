@@ -1,14 +1,21 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Valoir.Infrastructure.Identity;
 
 /// <summary>
-/// Idempotent SuperAdmin role + account seeder.
-/// Credentials MUST come from configuration / environment variables.
-/// Never hard-code passwords.
+/// Creates the roles and the first SuperAdmin account. Idempotent.
+///
+/// Rules:
+/// - Credentials come only from configuration / environment variables, never from code.
+/// - It never promotes an account that already exists. Anyone can register with the configured
+///   email before the first seed runs; promoting that account would hand SuperAdmin to a stranger.
+/// - Outside Development it refuses the development password and anything that looks like a template.
+/// - Deployed environments run it from the migration job (<c>--migrate</c>), so the web container
+///   does not need the SuperAdmin password at all.
 /// </summary>
 public static class SuperAdminSeeder
 {
@@ -17,90 +24,145 @@ public static class SuperAdminSeeder
     public const string VendorRole = "Vendor";
     public const string BuyerRole = "Buyer";
 
-    public static async Task SeedAsync(IServiceProvider services)
+    private static readonly string[] AllRoles = { SuperAdminRole, AdminRole, VendorRole, BuyerRole };
+
+    // Shipped in appsettings.Development.json; must never protect a real deployment.
+    private const string DevelopmentPassword = "SuperAdmin@Valoir2026!";
+
+    /// <summary>Roles only. Safe to run on every web start.</summary>
+    public static async Task SeedRolesAsync(IServiceProvider services)
+    {
+        using var scope = services.CreateScope();
+        var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("SuperAdminSeeder");
+        await EnsureRolesAsync(roleManager, logger);
+    }
+
+    /// <summary>Roles plus the SuperAdmin account, when its credentials are configured.</summary>
+    public static async Task<SeedOutcome> SeedAsync(IServiceProvider services)
     {
         using var scope = services.CreateScope();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        var env = scope.ServiceProvider.GetService<IHostEnvironment>();
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("SuperAdminSeeder");
 
-        // 1. Ensure roles exist (idempotent)
-        foreach (var roleName in new[] { SuperAdminRole, AdminRole, VendorRole, BuyerRole })
+        await EnsureRolesAsync(roleManager, logger);
+
+        var email = FirstNonEmpty(config["SuperAdmin:Email"], Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_EMAIL"))
+            ?.Trim().ToLowerInvariant();
+        var password = FirstNonEmpty(config["SuperAdmin:Password"], Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_PASSWORD"));
+        var fullName = FirstNonEmpty(config["SuperAdmin:FullName"]) ?? "VALOIR Super Administrator";
+
+        if (email is null)
         {
-            if (!await roleManager.RoleExistsAsync(roleName))
-            {
-                var result = await roleManager.CreateAsync(new IdentityRole<Guid>(roleName));
-                if (!result.Succeeded)
-                    logger.LogError("Failed to create role {Role}: {Errors}", roleName, string.Join(", ", result.Errors.Select(e => e.Description)));
-                else
-                    logger.LogInformation("Created role {Role}", roleName);
-            }
+            logger.LogInformation("SuperAdmin email not configured; skipping account seed.");
+            return SeedOutcome.NotConfigured;
         }
 
-        // 2. Read credentials from configuration (never hard-coded)
-        var email = config["SuperAdmin:Email"] ?? Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_EMAIL");
-        var password = config["SuperAdmin:Password"] ?? Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_PASSWORD");
-        var fullName = config["SuperAdmin:FullName"] ?? "VALOIR Super Administrator";
-
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
-        {
-            logger.LogWarning(
-                "SuperAdmin credentials not configured. Set SuperAdmin:Email / SuperAdmin:Password in appsettings or " +
-                "VALOIR_SUPERADMIN_EMAIL / VALOIR_SUPERADMIN_PASSWORD environment variables. Skipping seed.");
-            return;
-        }
-
-        // 3. Create or update the SuperAdmin user (idempotent)
         var user = await userManager.FindByEmailAsync(email);
-        if (user is null)
+        if (user is not null)
         {
-            user = new ApplicationUser
+            if (await userManager.IsInRoleAsync(user, SuperAdminRole))
             {
-                Id = Guid.NewGuid(),
-                UserName = email,
-                Email = email,
-                EmailConfirmed = true,
-                FullName = fullName,
-                HasAcceptedTerms = true,
-                AcceptedTermsAt = DateTime.UtcNow,
-                HasAcceptedPrivacyPolicy = true,
-                AcceptedPrivacyPolicyAt = DateTime.UtcNow,
-                PreferredLanguage = "en",
-                PreferredTheme = "system",
-                AccountStatus = Domain.Enums.UserAccountStatus.Active,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            var createResult = await userManager.CreateAsync(user, password);
-            if (!createResult.Succeeded)
-            {
-                logger.LogError("Failed to create SuperAdmin user: {Errors}",
-                    string.Join(", ", createResult.Errors.Select(e => e.Description)));
-                return;
+                // Older seeds created SuperAdmin without Admin; Admin endpoints need both.
+                if (!await userManager.IsInRoleAsync(user, AdminRole))
+                    await userManager.AddToRoleAsync(user, AdminRole);
+                logger.LogInformation("SuperAdmin {Email} already exists.", email);
+                return SeedOutcome.AlreadyExists;
             }
-            logger.LogInformation("Created SuperAdmin user {Email}", email);
-        }
-        else
-        {
-            logger.LogInformation("SuperAdmin user {Email} already exists", email);
+
+            // Never promote. Someone registered this email first (or it is a normal account).
+            logger.LogCritical(
+                "SuperAdmin seed refused: {Email} already belongs to an account that is not a SuperAdmin. " +
+                "It was NOT promoted. Configure a different SuperAdmin email, or promote the account by hand " +
+                "in the database after confirming who owns it.", email);
+            return SeedOutcome.RefusedExistingAccount;
         }
 
-        // 4. Ensure SuperAdmin role is assigned (and only SuperAdmin can hold it via policy)
-        if (!await userManager.IsInRoleAsync(user, SuperAdminRole))
+        if (string.IsNullOrWhiteSpace(password))
         {
-            var roleResult = await userManager.AddToRoleAsync(user, SuperAdminRole);
-            if (!roleResult.Succeeded)
-                logger.LogError("Failed to assign SuperAdmin role: {Errors}",
-                    string.Join(", ", roleResult.Errors.Select(e => e.Description)));
-            else
-                logger.LogInformation("Assigned SuperAdmin role to {Email}", email);
+            logger.LogWarning("SuperAdmin password not configured; account {Email} was not created.", email);
+            return SeedOutcome.NotConfigured;
         }
 
-        // Also ensure Admin role for backward compatibility with existing [Authorize(Roles = "Admin")]
-        if (!await userManager.IsInRoleAsync(user, AdminRole))
+        var isDevelopment = env is null || env.IsDevelopment() || env.IsEnvironment("Testing");
+        if (!isDevelopment && (password == DevelopmentPassword || LooksLikePlaceholder(password)))
         {
-            await userManager.AddToRoleAsync(user, AdminRole);
+            throw new InvalidOperationException(
+                "CRITICAL SECURITY CONFIGURATION: the SuperAdmin password is the development value or a template. " +
+                "Set a unique 'SuperAdmin__Password' (VALOIR_SUPERADMIN_PASSWORD) for this environment.");
+        }
+
+        user = new ApplicationUser
+        {
+            Id = Guid.NewGuid(),
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true,
+            FullName = fullName,
+            HasAcceptedTerms = true,
+            AcceptedTermsAt = DateTime.UtcNow,
+            HasAcceptedPrivacyPolicy = true,
+            AcceptedPrivacyPolicyAt = DateTime.UtcNow,
+            PreferredLanguage = "en",
+            PreferredTheme = "system",
+            AccountStatus = Domain.Enums.UserAccountStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        // Identity applies the password policy (12+ chars, upper, lower, digit, symbol).
+        var created = await userManager.CreateAsync(user, password);
+        if (!created.Succeeded)
+        {
+            var errors = string.Join(", ", created.Errors.Select(e => e.Description));
+            if (!isDevelopment)
+                throw new InvalidOperationException($"SuperAdmin account could not be created: {errors}");
+            logger.LogError("SuperAdmin account could not be created: {Errors}", errors);
+            return SeedOutcome.Failed;
+        }
+
+        // SuperAdmin also holds Admin so every [Authorize(Roles = "Admin")] endpoint accepts it.
+        var roles = await userManager.AddToRolesAsync(user, new[] { SuperAdminRole, AdminRole });
+        if (!roles.Succeeded)
+        {
+            await userManager.DeleteAsync(user);
+            throw new InvalidOperationException(
+                "SuperAdmin roles could not be assigned: " + string.Join(", ", roles.Errors.Select(e => e.Description)));
+        }
+
+        logger.LogInformation("Created SuperAdmin {Email}.", email);
+        return SeedOutcome.Created;
+    }
+
+    private static async Task EnsureRolesAsync(RoleManager<IdentityRole<Guid>> roleManager, ILogger logger)
+    {
+        foreach (var roleName in AllRoles)
+        {
+            if (await roleManager.RoleExistsAsync(roleName)) continue;
+
+            var result = await roleManager.CreateAsync(new IdentityRole<Guid>(roleName));
+            if (!result.Succeeded)
+                throw new InvalidOperationException(
+                    $"Role {roleName} could not be created: " + string.Join(", ", result.Errors.Select(e => e.Description)));
+            logger.LogInformation("Created role {Role}", roleName);
         }
     }
+
+    private static string? FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    private static bool LooksLikePlaceholder(string value) =>
+        value.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase)
+        || value.Contains("REPLACE_WITH", StringComparison.OrdinalIgnoreCase);
+}
+
+public enum SeedOutcome
+{
+    NotConfigured,
+    Created,
+    AlreadyExists,
+    RefusedExistingAccount,
+    Failed
 }

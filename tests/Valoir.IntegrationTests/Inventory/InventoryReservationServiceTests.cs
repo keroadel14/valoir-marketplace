@@ -249,4 +249,39 @@ public class InventoryReservationServiceTests
 
         await act.Should().ThrowAsync<DomainException>().WithMessage("*Insufficient stock*");
     }
+
+    [Fact]
+    public async Task OrderWithTwoHoldsOnTheSameVariant_ConfirmsBoth()
+    {
+        if (!_fx.IsReady) return;
+        await using var db = await _fx.CreateMigratedContextAsync();
+        var variantId = await InventoryTestData.SeedVariantAsync(db, stock: 10);
+        var orderId = await InventoryTestData.SeedOrderAsync(db);
+        var service = new RedisInventoryReservationService(db);
+        await service.ReserveAsync(variantId, orderId, 2, TimeSpan.FromMinutes(10));
+        await service.ReserveAsync(variantId, orderId, 3, TimeSpan.FromMinutes(10));
+
+        await using var webhook = _fx.CreateContext();
+        var result = await new RedisInventoryReservationService(webhook).ConfirmByOrderAsync(orderId);
+
+        result.Confirmed.Should().Be(2);
+        (await InventoryTestData.ReadVariantAsync(webhook, variantId)).Should().Be((5, 0));
+    }
+
+    [Fact]
+    public async Task OrderWithTwoHoldsOnTheSameVariant_ReleasesBoth()
+    {
+        if (!_fx.IsReady) return;
+        await using var db = await _fx.CreateMigratedContextAsync();
+        var variantId = await InventoryTestData.SeedVariantAsync(db, stock: 10);
+        var orderId = await InventoryTestData.SeedOrderAsync(db);
+        var service = new RedisInventoryReservationService(db);
+        await service.ReserveAsync(variantId, orderId, 2, TimeSpan.FromMinutes(10));
+        await service.ReserveAsync(variantId, orderId, 3, TimeSpan.FromMinutes(10));
+
+        await using var other = _fx.CreateContext();
+        await new RedisInventoryReservationService(other).ReleaseByOrderAsync(orderId);
+
+        (await InventoryTestData.ReadVariantAsync(other, variantId)).Should().Be((10, 0));
+    }
 }

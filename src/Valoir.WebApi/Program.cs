@@ -1,6 +1,8 @@
+using System.Net;
+using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
-using System.Text;
+using Microsoft.AspNetCore.HttpOverrides;
 using FluentValidation;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -10,12 +12,14 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using StackExchange.Redis;
 using Valoir.Application.Admin.Commands;
+using Valoir.Application.Common.Behaviors;
 using Valoir.Application.Common.Interfaces;
 using Valoir.Infrastructure.Identity;
 using Valoir.Infrastructure.Persistence;
 using Valoir.Infrastructure.Services;
 using Valoir.WebApi.HealthChecks;
 using Valoir.WebApi.Hubs;
+using Valoir.WebApi.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -188,6 +192,8 @@ builder.Services.AddMediatR(cfg =>
 {
     cfg.RegisterServicesFromAssembly(typeof(ApproveBoutiqueCommand).Assembly);
     cfg.RegisterServicesFromAssembly(typeof(AuthHandlersMarker).Assembly);
+    // Validators run before every handler; without this they were registered but never executed.
+    cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));
 });
 builder.Services.AddValidatorsFromAssembly(typeof(ApproveBoutiqueCommandValidator).Assembly);
 
@@ -197,13 +203,20 @@ builder.Services.AddValidatorsFromAssembly(typeof(ApproveBoutiqueCommandValidato
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("auth", opt =>
-    {
-        opt.Window = TimeSpan.FromMinutes(1);
-        opt.PermitLimit = 20;
-        opt.QueueLimit = 0;
-    });
+    // One window per client IP. A single shared window let one client lock everyone out of login.
+    // The IP is the real client address once the forwarded-headers step below has run.
+    options.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = 20,
+            QueueLimit = 0
+        }));
 });
+
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
@@ -219,16 +232,33 @@ if (!string.IsNullOrWhiteSpace(redisCs))
 }
 
 // ==========================================
-// 7. CORS Configuration (Environment-specific)
+// 7. Network edge: CORS, reverse proxy, HTTPS
 // ==========================================
-// Resolved eagerly so a missing value fails at startup, not on the first request.
-var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? builder.Configuration["VALOIR_ALLOWED_ORIGINS"]?
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-    ?? Array.Empty<string>();
+// Every value below is read once here, so a bad setting stops the app at startup, not on a request.
+var isDevelopment = builder.Environment.IsDevelopment();
+var isTesting = builder.Environment.IsEnvironment("Testing");
 
-if (!builder.Environment.IsDevelopment() && allowedOrigins.Length == 0
-    && !migrateOnly && !builder.Environment.IsEnvironment("Testing"))
+static string[] SplitList(string? value) =>
+    value?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? Array.Empty<string>();
+
+// --- CORS ---
+var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+var allowedOrigins = (configuredOrigins.Length > 0
+        ? configuredOrigins
+        : SplitList(builder.Configuration["VALOIR_ALLOWED_ORIGINS"]))
+    .Select(o => o.TrimEnd('/'))
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+
+foreach (var origin in allowedOrigins)
+{
+    if (origin.Contains('*') || !Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.PathAndQuery != "/")
+        throw new InvalidOperationException(
+            $"CRITICAL SECURITY CONFIGURATION: '{origin}' is not a valid CORS origin. " +
+            "Use scheme://host[:port] with no path and no wildcard, e.g. https://valoir.example.com.");
+}
+
+if (!isDevelopment && !isTesting && !migrateOnly && allowedOrigins.Length == 0)
 {
     throw new InvalidOperationException(
         "CRITICAL SECURITY CONFIGURATION: No CORS origins configured. " +
@@ -239,25 +269,78 @@ builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        if (builder.Environment.IsDevelopment())
+        if (isDevelopment)
         {
-            // Any localhost port (Vite 5173, preview 4173, ...) during local development only.
+            // Configured origins plus any localhost port (Vite 5173, preview 4173, ...) during local development only.
             policy.SetIsOriginAllowed(origin =>
-                Uri.TryCreate(origin, UriKind.Absolute, out var uri)
-                && uri.Host is "localhost" or "127.0.0.1")
-            .AllowAnyHeader()
-            .AllowAnyMethod()
-            .AllowCredentials();
+                allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)
+                || (Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Host is "localhost" or "127.0.0.1"));
         }
         else
         {
-            policy.WithOrigins(allowedOrigins)
-                .AllowAnyHeader()
-                .AllowAnyMethod()
-                .AllowCredentials();
+            policy.WithOrigins(allowedOrigins);
         }
+
+        policy.AllowAnyHeader().AllowAnyMethod().AllowCredentials();
     });
 });
+
+// --- Reverse proxy (X-Forwarded-For / X-Forwarded-Proto) ---
+// Only proxies listed here may set the client IP and scheme. Without this step every request
+// behind a proxy looked like it came from the proxy (one shared rate limit, wrong audit IPs).
+var knownProxies = SplitList(builder.Configuration["VALOIR_KNOWN_PROXIES"]);
+var knownNetworks = SplitList(builder.Configuration["VALOIR_KNOWN_NETWORKS"]);
+var trustAllProxies = builder.Configuration.GetValue<bool>("VALOIR_TRUST_ALL_PROXIES");
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
+
+    if (trustAllProxies)
+    {
+        // For hosts whose load balancer IPs are not fixed (Render, Railway, Fly, Azure App Service).
+        // Safe only when the container cannot be reached except through that load balancer.
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+        return;
+    }
+
+    foreach (var proxy in knownProxies)
+    {
+        if (!IPAddress.TryParse(proxy, out var ip))
+            throw new InvalidOperationException($"VALOIR_KNOWN_PROXIES: '{proxy}' is not an IP address.");
+        options.KnownProxies.Add(ip);
+    }
+
+    foreach (var network in knownNetworks)
+    {
+        var parts = network.Split('/');
+        if (parts.Length != 2 || !IPAddress.TryParse(parts[0], out var prefix) || !int.TryParse(parts[1], out var length))
+            throw new InvalidOperationException($"VALOIR_KNOWN_NETWORKS: '{network}' is not CIDR, e.g. 10.0.0.0/8.");
+        options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(prefix, length));
+    }
+});
+
+// --- HTTPS ---
+// On by default outside Development. Turn it off only where TLS does not exist at all,
+// such as the local docker compose stack on http://localhost (VALOIR_HTTPS_REDIRECT=false).
+var httpsRedirect = !isDevelopment && !isTesting
+    && builder.Configuration.GetValue("VALOIR_HTTPS_REDIRECT", true);
+
+if (httpsRedirect)
+{
+    builder.Services.AddHttpsRedirection(o =>
+    {
+        o.RedirectStatusCode = StatusCodes.Status308PermanentRedirect;
+        o.HttpsPort = builder.Configuration.GetValue("VALOIR_HTTPS_PORT", 443);
+    });
+    builder.Services.AddHsts(o =>
+    {
+        o.MaxAge = TimeSpan.FromDays(180);
+        o.IncludeSubDomains = false;
+    });
+}
 
 var app = builder.Build();
 
@@ -303,7 +386,12 @@ using (var scope = app.Services.CreateScope())
 // ==========================================
 // 8c. Seeders Execution
 // ==========================================
-await SuperAdminSeeder.SeedAsync(app.Services);
+// The SuperAdmin account is created by the migration job in deployed environments, so the web
+// container never needs the SuperAdmin password. Development and tests still seed it here.
+if (isDevOrTesting)
+    await SuperAdminSeeder.SeedAsync(app.Services);
+else
+    await SuperAdminSeeder.SeedRolesAsync(app.Services);
 
 // Demo data seeder is strictly disabled in production
 if (app.Environment.IsDevelopment())
@@ -320,6 +408,17 @@ if (app.Environment.IsDevelopment())
 // ==========================================
 // 9. Middleware Pipeline
 // ==========================================
+// Order matters: the real client IP and scheme must be known before anything reads them.
+app.UseForwardedHeaders();
+app.UseExceptionHandler();
+
+if (httpsRedirect)
+{
+    app.UseHsts();
+    // Container health probes call plain http inside the network; never redirect them.
+    app.UseWhen(http => !http.Request.Path.StartsWithSegments("/health"), b => b.UseHttpsRedirection());
+}
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -331,7 +430,9 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
-app.MapHub<MarketplaceHub>("/hubs/marketplace");
+// A hub connection outlives the request that opened it; close it when its access token expires
+// so a suspended user or a revoked role does not keep receiving events.
+app.MapHub<MarketplaceHub>("/hubs/marketplace", o => o.CloseOnAuthenticationExpiration = true);
 app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
 

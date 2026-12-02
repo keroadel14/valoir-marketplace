@@ -57,7 +57,7 @@ public class UpdateAddressHandler : IRequestHandler<UpdateAddressCommand>
     {
         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
         var addr = await _db.ShippingAddresses.FirstOrDefaultAsync(a => a.Id == r.AddressId && a.UserId == uid, ct)
-            ?? throw new DomainException("Address not found.");
+            ?? throw new NotFoundException("Address not found.");
         if (r.IsDefault)
         {
             var others = await _db.ShippingAddresses.Where(a => a.UserId == uid && a.IsDefault && a.Id != addr.Id).ToListAsync(ct);
@@ -79,7 +79,7 @@ public class DeleteAddressHandler : IRequestHandler<DeleteAddressCommand>
     {
         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
         var addr = await _db.ShippingAddresses.FirstOrDefaultAsync(a => a.Id == r.AddressId && a.UserId == uid, ct)
-            ?? throw new DomainException("Address not found.");
+            ?? throw new NotFoundException("Address not found.");
         _db.ShippingAddresses.Remove(addr);
         await _db.SaveChangesAsync(ct);
     }
@@ -95,7 +95,7 @@ public class SetDefaultAddressHandler : IRequestHandler<SetDefaultAddressCommand
     {
         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
         var addr = await _db.ShippingAddresses.FirstOrDefaultAsync(a => a.Id == r.AddressId && a.UserId == uid, ct)
-            ?? throw new DomainException("Address not found.");
+            ?? throw new NotFoundException("Address not found.");
         var others = await _db.ShippingAddresses.Where(a => a.UserId == uid && a.IsDefault).ToListAsync(ct);
         foreach (var e in others) e.SetDefault(false);
         addr.SetDefault(true);
@@ -127,11 +127,19 @@ public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, CreateOrde
         {
             var ok = await _db.ShippingAddresses.AnyAsync(
                 a => a.Id == request.ShippingAddressId && a.UserId == buyerId, ct);
-            if (!ok) throw new DomainException("Shipping address not found.");
+            if (!ok) throw new NotFoundException("Shipping address not found.");
         }
 
+        // The same variant twice in one cart is one line: stock is checked and held once for the total.
+        var lines = request.Lines
+            .GroupBy(l => l.VariantId)
+            .Select(g => new CheckoutLineDto(g.Key, g.Sum(l => l.Quantity)))
+            .ToList();
+        if (lines.Any(l => l.Quantity > CreateOrderCommandValidator.MaxQuantityPerVariant))
+            throw new DomainException($"You can order at most {CreateOrderCommandValidator.MaxQuantityPerVariant} of one item.");
+
         // Load variants + products + boutiques
-        var variantIds = request.Lines.Select(l => l.VariantId).Distinct().ToList();
+        var variantIds = lines.Select(l => l.VariantId).ToList();
         var variants = await _db.ProductVariants.Where(v => variantIds.Contains(v.Id)).ToListAsync(ct);
         if (variants.Count != variantIds.Count)
             throw new DomainException("One or more variants were not found.");
@@ -141,7 +149,7 @@ public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, CreateOrde
         var boutiqueIds = products.Values.Select(p => p.BoutiqueId).Distinct().ToList();
         var boutiques = await _db.Boutiques.Where(b => boutiqueIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id, ct);
 
-        foreach (var line in request.Lines)
+        foreach (var line in lines)
         {
             var v = variants.First(x => x.Id == line.VariantId);
             if (!products.TryGetValue(v.ProductId, out var product) || product.Status != ProductStatus.Published)
@@ -158,7 +166,7 @@ public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, CreateOrde
         await _db.SaveChangesAsync(ct);
 
         // Group lines by boutique
-        var linesByBoutique = request.Lines
+        var linesByBoutique = lines
             .Select(l =>
             {
                 var v = variants.First(x => x.Id == l.VariantId);

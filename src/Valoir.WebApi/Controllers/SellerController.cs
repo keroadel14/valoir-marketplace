@@ -7,7 +7,7 @@ namespace Valoir.WebApi.Controllers;
 
 [ApiController]
 [Route("api/v1/seller")]
-[Authorize(Roles = "Vendor,Admin,SuperAdmin")]
+[Authorize(Roles = "Vendor")]
 public class SellerController : ControllerBase
 {
     private readonly ISender _mediator;

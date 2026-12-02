@@ -36,12 +36,12 @@ public class CreateReviewHandler : IRequestHandler<CreateReviewCommand, Guid>
         // Verified purchase: order belongs to buyer, is Paid+, and contains the product
         var order = await _db.Orders.AsNoTracking()
             .FirstOrDefaultAsync(o => o.Id == r.OrderId && o.BuyerId == buyerId, ct)
-            ?? throw new DomainException("Order not found.");
+            ?? throw new NotFoundException("Order not found.");
         if (order.Status is OrderStatus.PendingPayment or OrderStatus.Cancelled)
             throw new DomainException("Order is not eligible for review.");
 
         var product = await _db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == r.ProductId, ct)
-            ?? throw new DomainException("Product not found.");
+            ?? throw new NotFoundException("Product not found.");
 
         var purchased = await (
             from vo in _db.VendorOrders.AsNoTracking()
@@ -93,7 +93,7 @@ public class FollowBoutiqueHandler : IRequestHandler<FollowBoutiqueCommand>
         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
         var boutique = await _db.Boutiques.AsNoTracking()
             .FirstOrDefaultAsync(b => b.Id == r.BoutiqueId && b.Status == BoutiqueStatus.Approved, ct)
-            ?? throw new DomainException("Boutique not found.");
+            ?? throw new NotFoundException("Boutique not found.");
         if (await _db.SellerFollows.AnyAsync(f => f.BuyerId == uid && f.BoutiqueId == r.BoutiqueId, ct))
             return; // idempotent
         _db.SellerFollows.Add(SellerFollow.Create(uid, r.BoutiqueId));
@@ -167,7 +167,7 @@ public class MarkNotificationReadHandler : IRequestHandler<MarkNotificationReadC
     {
         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
         var n = await _db.UserNotifications.FirstOrDefaultAsync(x => x.Id == r.NotificationId && x.UserId == uid, ct)
-            ?? throw new DomainException("Notification not found.");
+            ?? throw new NotFoundException("Notification not found.");
         n.MarkRead();
         await _db.SaveChangesAsync(ct);
     }

@@ -156,12 +156,16 @@ public class RedisInventoryReservationService : IInventoryReservationService
             var alreadyConfirmed = 0;
             var released = new List<Guid>();
 
+            // One lock + one refresh per variant: an order can hold several reservations on
+            // the same variant, and re-reading it between them would drop unsaved changes.
+            var variants = await LockVariantsAsync(reservations.Where(r => r.IsActive).Select(r => r.VariantId), ct);
+
             foreach (var reservation in reservations)
             {
                 if (reservation.IsConfirmed) { alreadyConfirmed++; continue; }
                 if (reservation.IsReleased) { released.Add(reservation.Id); continue; }
 
-                var variant = await LockVariantAsync(reservation.VariantId, ct)
+                var variant = variants.GetValueOrDefault(reservation.VariantId)
                     ?? throw new DomainException($"Variant {reservation.VariantId} not found.");
 
                 variant.ConfirmSale(reservation.Quantity);
@@ -216,9 +220,12 @@ public class RedisInventoryReservationService : IInventoryReservationService
             var reservations = await LockOrderReservationsAsync(orderId, ct);
             var changed = false;
 
-            foreach (var reservation in reservations.Where(r => r.IsActive))
+            var active = reservations.Where(r => r.IsActive).ToList();
+            var variants = await LockVariantsAsync(active.Select(r => r.VariantId), ct);
+
+            foreach (var reservation in active)
             {
-                var variant = await LockVariantAsync(reservation.VariantId, ct);
+                var variant = variants.GetValueOrDefault(reservation.VariantId);
                 variant?.ReleaseReservation(reservation.Quantity);
                 reservation.Release();
                 changed = true;
@@ -272,6 +279,18 @@ public class RedisInventoryReservationService : IInventoryReservationService
         }
 
         return await _db.ProductVariants.FirstOrDefaultAsync(v => v.Id == variantId, ct);
+    }
+
+    /// <summary>Locks each distinct variant once, in id order (same order everywhere, so no deadlock).</summary>
+    private async Task<Dictionary<Guid, ProductVariant>> LockVariantsAsync(IEnumerable<Guid> variantIds, CancellationToken ct)
+    {
+        var locked = new Dictionary<Guid, ProductVariant>();
+        foreach (var id in variantIds.Distinct().OrderBy(id => id))
+        {
+            var variant = await LockVariantAsync(id, ct);
+            if (variant is not null) locked[id] = variant;
+        }
+        return locked;
     }
 
     private async Task<InventoryReservation?> LockReservationAsync(Guid reservationId, CancellationToken ct)

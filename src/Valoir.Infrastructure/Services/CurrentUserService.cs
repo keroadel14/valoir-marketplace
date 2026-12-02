@@ -27,9 +27,9 @@ public class CurrentUserService : ICurrentUserService
 
     public bool IsInRole(string role) => _http.HttpContext?.User?.IsInRole(role) == true;
 
-    public string? IpAddress =>
-        _http.HttpContext?.Connection?.RemoteIpAddress?.ToString()
-        ?? _http.HttpContext?.Request?.Headers["X-Forwarded-For"].FirstOrDefault();
+    // The forwarded-headers step replaces RemoteIpAddress with the client IP when the request came
+    // through a trusted proxy. Reading X-Forwarded-For directly would trust whatever the client sent.
+    public string? IpAddress => _http.HttpContext?.Connection?.RemoteIpAddress?.ToString();
 
     public string? CorrelationId =>
         _http.HttpContext?.Request?.Headers["X-Correlation-ID"].FirstOrDefault()

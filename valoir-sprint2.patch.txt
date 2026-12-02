@@ -1,0 +1,2312 @@
+From 6bb2b79cd7bf4d09bf2ff651f876f9e06f5859bc Mon Sep 17 00:00:00 2001
+From: Lovable <a@b>
+Date: Tue, 1 Dec 2026 19:19:28 +0000
+Subject: [PATCH] security(sprint2): ownership, roles, atomic refresh rotation,
+ hub auth, validation pipeline, proxy/HTTPS config
+
+---
+ .env.example                                  |  16 +-
+ docker-compose.yml                            |  18 +-
+ docs/DEPLOYMENT.md                            |  23 +-
+ frontend/package-lock.json                    |  39 ----
+ frontend/src/api/client.ts                    |  44 +++-
+ src/Valoir.Application/Buyer/BuyerCommands.cs |   7 +-
+ src/Valoir.Application/Buyer/BuyerHandlers.cs |  22 +-
+ .../Catalog/ReviewFollowHandlers.cs           |   8 +-
+ .../Common/Behaviors/ValidationBehavior.cs    |  32 +++
+ .../Seller/SellerOrderHandlers.cs             |   4 +-
+ .../Exceptions/DomainException.cs             |  16 ++
+ .../Identity/SuperAdminSeeder.cs              | 188 ++++++++++------
+ .../Services/AuthHandlers.cs                  | 110 ++++++++--
+ .../Services/CurrentUserService.cs            |   6 +-
+ .../Services/JwtTokenService.cs               |   8 +-
+ .../RedisInventoryReservationService.cs       |  25 ++-
+ .../Services/UserAdminHandlers.cs             |  58 ++++-
+ .../Controllers/AuthController.cs             |   5 +-
+ .../Controllers/SellerController.cs           |   2 +-
+ src/Valoir.WebApi/Hubs/MarketplaceHub.cs      |  71 +++---
+ .../Infrastructure/ApiExceptionHandler.cs     |  68 ++++++
+ src/Valoir.WebApi/Program.cs                  | 159 +++++++++++---
+ .../InventoryReservationServiceTests.cs       |  35 +++
+ .../Security/ApiActors.cs                     |  91 ++++++++
+ .../Security/AuthorizationApiTests.cs         | 207 ++++++++++++++++++
+ .../MarketplaceHubAuthorizationTests.cs       | 121 ++++++++++
+ .../Security/RefreshTokenRotationTests.cs     | 118 ++++++++++
+ .../Security/SuperAdminSeederTests.cs         |  54 +++++
+ 28 files changed, 1324 insertions(+), 231 deletions(-)
+ create mode 100644 src/Valoir.Application/Common/Behaviors/ValidationBehavior.cs
+ create mode 100644 src/Valoir.WebApi/Infrastructure/ApiExceptionHandler.cs
+ create mode 100644 tests/Valoir.IntegrationTests/Security/ApiActors.cs
+ create mode 100644 tests/Valoir.IntegrationTests/Security/AuthorizationApiTests.cs
+ create mode 100644 tests/Valoir.IntegrationTests/Security/MarketplaceHubAuthorizationTests.cs
+ create mode 100644 tests/Valoir.IntegrationTests/Security/RefreshTokenRotationTests.cs
+ create mode 100644 tests/Valoir.IntegrationTests/Security/SuperAdminSeederTests.cs
+
+diff --git a/.env.example b/.env.example
+index 1a024a1..d625495 100644
+--- a/.env.example
++++ b/.env.example
+@@ -36,11 +36,25 @@ JWT_AUDIENCE=valoir.luxury
+ VALOIR_ALLOWED_ORIGINS=http://localhost:5173
+ 
+ # --- SuperAdmin (optional) ------------------------------------------
+-# Seeded once by the migration job. Leave empty to skip.
++# Passed ONLY to the migration job, which creates the account once.
++# The running API never receives the password. If an account with this
++# email already exists and is not a SuperAdmin, it is NOT promoted.
+ # Password rules: 12+ chars, upper, lower, digit and symbol.
+ SUPERADMIN_EMAIL=
+ SUPERADMIN_PASSWORD=
+ 
++# --- HTTPS and reverse proxy ----------------------------------------
++# Local compose runs on plain http://localhost, so redirects are off here.
++# On a real server behind TLS set this to true (or remove it).
++VALOIR_HTTPS_REDIRECT=false
++# Proxies allowed to report the real client IP. Pick one approach:
++#   fixed proxy IPs:        VALOIR_KNOWN_PROXIES=10.0.0.5
++#   proxy network (CIDR):   VALOIR_KNOWN_NETWORKS=10.0.0.0/8
++#   changing load balancer: VALOIR_TRUST_ALL_PROXIES=true
++VALOIR_KNOWN_PROXIES=
++VALOIR_KNOWN_NETWORKS=
++VALOIR_TRUST_ALL_PROXIES=false
++
+ # --- Stripe (optional) ----------------------------------------------
+ # Empty = Stripe runs in mock mode (fake onboarding links, no live payments).
+ STRIPE_SECRET_KEY=
+diff --git a/docker-compose.yml b/docker-compose.yml
+index bd2e763..4834400 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -3,8 +3,9 @@
+ #   cp .env.example .env        # then fill in the real values
+ #   docker compose up -d --build
+ #
+-# The "migrate" service applies EF Core migrations once and exits.
+-# The API only starts after it finished successfully.
++# The "migrate" service applies EF Core migrations, creates the roles and the SuperAdmin
++# account once, and exits. The API only starts after it finished successfully.
++# Only "migrate" receives the SuperAdmin password; the long-running API never does.
+ 
+ name: valoir
+ 
+@@ -16,8 +17,12 @@ x-api-environment: &api-environment
+   Jwt__Issuer: ${JWT_ISSUER:-valoir.luxury}
+   Jwt__Audience: ${JWT_AUDIENCE:-valoir.luxury}
+   VALOIR_ALLOWED_ORIGINS: ${VALOIR_ALLOWED_ORIGINS:?Set VALOIR_ALLOWED_ORIGINS in .env}
+-  SuperAdmin__Email: ${SUPERADMIN_EMAIL:-}
+-  SuperAdmin__Password: ${SUPERADMIN_PASSWORD:-}
++  # Local stack runs on plain http://localhost, so there is no TLS to redirect to.
++  # On a real host behind TLS leave this unset (it defaults to true).
++  VALOIR_HTTPS_REDIRECT: ${VALOIR_HTTPS_REDIRECT:-false}
++  VALOIR_KNOWN_PROXIES: ${VALOIR_KNOWN_PROXIES:-}
++  VALOIR_KNOWN_NETWORKS: ${VALOIR_KNOWN_NETWORKS:-}
++  VALOIR_TRUST_ALL_PROXIES: ${VALOIR_TRUST_ALL_PROXIES:-false}
+   Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
+   Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
+ 
+@@ -55,7 +60,10 @@ services:
+     build: .
+     image: valoir-api:local
+     command: ["--migrate"]
+-    environment: *api-environment
++    environment:
++      <<: *api-environment
++      SuperAdmin__Email: ${SUPERADMIN_EMAIL:-}
++      SuperAdmin__Password: ${SUPERADMIN_PASSWORD:-}
+     depends_on:
+       postgres:
+         condition: service_healthy
+diff --git a/docs/DEPLOYMENT.md b/docs/DEPLOYMENT.md
+index df69492..b0ddb2e 100644
+--- a/docs/DEPLOYMENT.md
++++ b/docs/DEPLOYMENT.md
+@@ -60,7 +60,12 @@ override `appsettings.json`. `appsettings.json` contains **no secrets and no pla
+ | `Jwt__Issuer` / `Jwt__Audience`         | No  | Default `valoir.luxury` |
+ | `VALOIR_ALLOWED_ORIGINS`                | Yes | Comma-separated frontend origins for CORS |
+ | `ConnectionStrings__Redis`              | No  | Without it reservations use PostgreSQL only. Also `VALOIR_REDIS` |
+-| `SuperAdmin__Email` / `SuperAdmin__Password` | No | Seeded by the migration job when both are set |
++| `SuperAdmin__Email` / `SuperAdmin__Password` | No | Give these to the **migration job only**. It creates the account once; an existing account with that email is never promoted |
++| `VALOIR_HTTPS_REDIRECT`                 | No  | Default `true` outside Development (308 redirect + HSTS). `false` only where TLS does not exist, like local Compose |
++| `VALOIR_HTTPS_PORT`                     | No  | Port used in the HTTPS redirect, default `443` |
++| `VALOIR_KNOWN_PROXIES`                  | No  | Comma-separated proxy IPs allowed to send `X-Forwarded-For` / `X-Forwarded-Proto` |
++| `VALOIR_KNOWN_NETWORKS`                 | No  | Same, as CIDR ranges, e.g. `10.0.0.0/8` |
++| `VALOIR_TRUST_ALL_PROXIES`              | No  | `true` for hosts whose load balancer IPs change (Render, Railway, Fly). Only safe when the container is reachable through that load balancer alone |
+ | `Stripe__SecretKey` / `Stripe__WebhookSecret` | No | Empty = mock mode, no live payments |
+ | `ASPNETCORE_ENVIRONMENT`                | —   | `Production` in the image. Demo data + Swagger: Development only |
+ | `VITE_API_URL` (frontend, build time)   | No  | Default `/api/v1` |
+@@ -73,7 +78,21 @@ The API refuses to start, with a `CRITICAL SECURITY CONFIGURATION` message, when
+ - the connection string or JWT key is missing;
+ - either still contains a template value (`CHANGE_ME`, `REPLACE_WITH`, `DEV_ONLY`);
+ - the JWT key is shorter than 32 characters;
+-- no CORS origins are configured.
++- no CORS origins are configured, or one of them has a wildcard or a path;
++- a proxy IP or network is malformed;
++- the migration job is given the development SuperAdmin password or a template value.
++
++### Reverse proxy and client IP
++
++Rate limiting and the audit log use the client IP. Behind a proxy that IP only reaches the API
++when the proxy is trusted (`VALOIR_KNOWN_PROXIES`, `VALOIR_KNOWN_NETWORKS` or
++`VALOIR_TRUST_ALL_PROXIES`). Raw `X-Forwarded-For` headers from untrusted callers are ignored.
++
++### Sessions
++
++Refresh tokens rotate on every use. A refresh token used a second time is treated as stolen and
++ends every session of that user. The frontend sends one refresh at a time for this reason.
++Suspending a user also ends their sessions and closes their realtime connection on its next reconnect.
+ 
+ ## 5. Container image
+ 
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index 912d52f..b21732e 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -1096,9 +1096,6 @@
+         "arm"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1113,9 +1110,6 @@
+         "arm"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1130,9 +1124,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1147,9 +1138,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1164,9 +1152,6 @@
+         "loong64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1181,9 +1166,6 @@
+         "loong64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1198,9 +1180,6 @@
+         "ppc64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1215,9 +1194,6 @@
+         "ppc64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1232,9 +1208,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1249,9 +1222,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1266,9 +1236,6 @@
+         "s390x"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1283,9 +1250,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1300,9 +1264,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+diff --git a/frontend/src/api/client.ts b/frontend/src/api/client.ts
+index cb89811..45c976d 100644
+--- a/frontend/src/api/client.ts
++++ b/frontend/src/api/client.ts
+@@ -14,19 +14,39 @@ api.interceptors.request.use((config) => {
+   return config
+ })
+ 
++// One refresh at a time. The server rotates refresh tokens and treats a token used twice as
++// stolen (it ends every session), so parallel 401s must share a single refresh request.
++let refreshing: Promise<string> | null = null
++
++function refreshAccessToken(refreshToken: string): Promise<string> {
++  if (!refreshing) {
++    refreshing = axios
++      .post(`${baseURL}/auth/refresh`, { refreshToken })
++      .then(({ data }) => {
++        useAuth.getState().setAuth(data)
++        return data.accessToken as string
++      })
++      .finally(() => {
++        refreshing = null
++      })
++  }
++  return refreshing
++}
++
+ api.interceptors.response.use(
+   (r) => r,
+   async (error: AxiosError) => {
+-    if (error.response?.status === 401) {
++    const config = error.config as (typeof error.config & { _retried?: boolean }) | undefined
++    const isAuthCall = config?.url?.includes('/auth/')
++
++    if (error.response?.status === 401 && config && !config._retried && !isAuthCall) {
+       const refresh = useAuth.getState().user?.refreshToken
+-      if (refresh && !error.config?.url?.includes('/auth/refresh')) {
++      if (refresh) {
++        config._retried = true
+         try {
+-          const { data } = await axios.post(`${baseURL}/auth/refresh`, { refreshToken: refresh })
+-          useAuth.getState().setAuth(data)
+-          if (error.config) {
+-            error.config.headers.Authorization = `Bearer ${data.accessToken}`
+-            return api.request(error.config)
+-          }
++          const accessToken = await refreshAccessToken(refresh)
++          config.headers.Authorization = `Bearer ${accessToken}`
++          return api.request(config)
+         } catch {
+           useAuth.getState().logout()
+         }
+@@ -38,8 +58,14 @@ api.interceptors.response.use(
+ 
+ export function getErrorMessage(err: unknown): string {
+   if (axios.isAxiosError(err)) {
+-    const d = err.response?.data as { title?: string; detail?: string; message?: string } | string
++    const d = err.response?.data as
++      | { title?: string; detail?: string; message?: string; errors?: Record<string, string[]> }
++      | string
+     if (typeof d === 'string') return d
++    if (d?.errors) {
++      const first = Object.values(d.errors).flat()[0]
++      if (first) return first
++    }
+     return d?.detail || d?.title || d?.message || err.message
+   }
+   if (err instanceof Error) return err.message
+diff --git a/src/Valoir.Application/Buyer/BuyerCommands.cs b/src/Valoir.Application/Buyer/BuyerCommands.cs
+index 98c6576..20f5354 100644
+--- a/src/Valoir.Application/Buyer/BuyerCommands.cs
++++ b/src/Valoir.Application/Buyer/BuyerCommands.cs
+@@ -44,13 +44,16 @@ public record CreateOrderResult(
+ 
+ public class CreateOrderCommandValidator : AbstractValidator<CreateOrderCommand>
+ {
++    public const int MaxQuantityPerVariant = 20;
++
+     public CreateOrderCommandValidator()
+     {
+-        RuleFor(x => x.Lines).NotEmpty();
++        RuleFor(x => x.Lines).NotEmpty()
++            .Must(l => l is null || l.Count <= 50).WithMessage("A cart can hold at most 50 lines.");
+         RuleForEach(x => x.Lines).ChildRules(l =>
+         {
+             l.RuleFor(x => x.VariantId).NotEmpty();
+-            l.RuleFor(x => x.Quantity).GreaterThan(0).LessThanOrEqualTo(20);
++            l.RuleFor(x => x.Quantity).GreaterThan(0).LessThanOrEqualTo(MaxQuantityPerVariant);
+         });
+         RuleFor(x => x.ShippingAmount).GreaterThanOrEqualTo(0);
+     }
+diff --git a/src/Valoir.Application/Buyer/BuyerHandlers.cs b/src/Valoir.Application/Buyer/BuyerHandlers.cs
+index 712d55b..8da2aa5 100644
+--- a/src/Valoir.Application/Buyer/BuyerHandlers.cs
++++ b/src/Valoir.Application/Buyer/BuyerHandlers.cs
+@@ -57,7 +57,7 @@ public class UpdateAddressHandler : IRequestHandler<UpdateAddressCommand>
+     {
+         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
+         var addr = await _db.ShippingAddresses.FirstOrDefaultAsync(a => a.Id == r.AddressId && a.UserId == uid, ct)
+-            ?? throw new DomainException("Address not found.");
++            ?? throw new NotFoundException("Address not found.");
+         if (r.IsDefault)
+         {
+             var others = await _db.ShippingAddresses.Where(a => a.UserId == uid && a.IsDefault && a.Id != addr.Id).ToListAsync(ct);
+@@ -79,7 +79,7 @@ public class DeleteAddressHandler : IRequestHandler<DeleteAddressCommand>
+     {
+         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
+         var addr = await _db.ShippingAddresses.FirstOrDefaultAsync(a => a.Id == r.AddressId && a.UserId == uid, ct)
+-            ?? throw new DomainException("Address not found.");
++            ?? throw new NotFoundException("Address not found.");
+         _db.ShippingAddresses.Remove(addr);
+         await _db.SaveChangesAsync(ct);
+     }
+@@ -95,7 +95,7 @@ public class SetDefaultAddressHandler : IRequestHandler<SetDefaultAddressCommand
+     {
+         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
+         var addr = await _db.ShippingAddresses.FirstOrDefaultAsync(a => a.Id == r.AddressId && a.UserId == uid, ct)
+-            ?? throw new DomainException("Address not found.");
++            ?? throw new NotFoundException("Address not found.");
+         var others = await _db.ShippingAddresses.Where(a => a.UserId == uid && a.IsDefault).ToListAsync(ct);
+         foreach (var e in others) e.SetDefault(false);
+         addr.SetDefault(true);
+@@ -127,11 +127,19 @@ public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, CreateOrde
+         {
+             var ok = await _db.ShippingAddresses.AnyAsync(
+                 a => a.Id == request.ShippingAddressId && a.UserId == buyerId, ct);
+-            if (!ok) throw new DomainException("Shipping address not found.");
++            if (!ok) throw new NotFoundException("Shipping address not found.");
+         }
+ 
++        // The same variant twice in one cart is one line: stock is checked and held once for the total.
++        var lines = request.Lines
++            .GroupBy(l => l.VariantId)
++            .Select(g => new CheckoutLineDto(g.Key, g.Sum(l => l.Quantity)))
++            .ToList();
++        if (lines.Any(l => l.Quantity > CreateOrderCommandValidator.MaxQuantityPerVariant))
++            throw new DomainException($"You can order at most {CreateOrderCommandValidator.MaxQuantityPerVariant} of one item.");
++
+         // Load variants + products + boutiques
+-        var variantIds = request.Lines.Select(l => l.VariantId).Distinct().ToList();
++        var variantIds = lines.Select(l => l.VariantId).ToList();
+         var variants = await _db.ProductVariants.Where(v => variantIds.Contains(v.Id)).ToListAsync(ct);
+         if (variants.Count != variantIds.Count)
+             throw new DomainException("One or more variants were not found.");
+@@ -141,7 +149,7 @@ public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, CreateOrde
+         var boutiqueIds = products.Values.Select(p => p.BoutiqueId).Distinct().ToList();
+         var boutiques = await _db.Boutiques.Where(b => boutiqueIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id, ct);
+ 
+-        foreach (var line in request.Lines)
++        foreach (var line in lines)
+         {
+             var v = variants.First(x => x.Id == line.VariantId);
+             if (!products.TryGetValue(v.ProductId, out var product) || product.Status != ProductStatus.Published)
+@@ -158,7 +166,7 @@ public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, CreateOrde
+         await _db.SaveChangesAsync(ct);
+ 
+         // Group lines by boutique
+-        var linesByBoutique = request.Lines
++        var linesByBoutique = lines
+             .Select(l =>
+             {
+                 var v = variants.First(x => x.Id == l.VariantId);
+diff --git a/src/Valoir.Application/Catalog/ReviewFollowHandlers.cs b/src/Valoir.Application/Catalog/ReviewFollowHandlers.cs
+index b5a30a9..363d857 100644
+--- a/src/Valoir.Application/Catalog/ReviewFollowHandlers.cs
++++ b/src/Valoir.Application/Catalog/ReviewFollowHandlers.cs
+@@ -36,12 +36,12 @@ public class CreateReviewHandler : IRequestHandler<CreateReviewCommand, Guid>
+         // Verified purchase: order belongs to buyer, is Paid+, and contains the product
+         var order = await _db.Orders.AsNoTracking()
+             .FirstOrDefaultAsync(o => o.Id == r.OrderId && o.BuyerId == buyerId, ct)
+-            ?? throw new DomainException("Order not found.");
++            ?? throw new NotFoundException("Order not found.");
+         if (order.Status is OrderStatus.PendingPayment or OrderStatus.Cancelled)
+             throw new DomainException("Order is not eligible for review.");
+ 
+         var product = await _db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.Id == r.ProductId, ct)
+-            ?? throw new DomainException("Product not found.");
++            ?? throw new NotFoundException("Product not found.");
+ 
+         var purchased = await (
+             from vo in _db.VendorOrders.AsNoTracking()
+@@ -93,7 +93,7 @@ public class FollowBoutiqueHandler : IRequestHandler<FollowBoutiqueCommand>
+         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
+         var boutique = await _db.Boutiques.AsNoTracking()
+             .FirstOrDefaultAsync(b => b.Id == r.BoutiqueId && b.Status == BoutiqueStatus.Approved, ct)
+-            ?? throw new DomainException("Boutique not found.");
++            ?? throw new NotFoundException("Boutique not found.");
+         if (await _db.SellerFollows.AnyAsync(f => f.BuyerId == uid && f.BoutiqueId == r.BoutiqueId, ct))
+             return; // idempotent
+         _db.SellerFollows.Add(SellerFollow.Create(uid, r.BoutiqueId));
+@@ -167,7 +167,7 @@ public class MarkNotificationReadHandler : IRequestHandler<MarkNotificationReadC
+     {
+         var uid = _user.UserId ?? throw new DomainException("Not authenticated.");
+         var n = await _db.UserNotifications.FirstOrDefaultAsync(x => x.Id == r.NotificationId && x.UserId == uid, ct)
+-            ?? throw new DomainException("Notification not found.");
++            ?? throw new NotFoundException("Notification not found.");
+         n.MarkRead();
+         await _db.SaveChangesAsync(ct);
+     }
+diff --git a/src/Valoir.Application/Common/Behaviors/ValidationBehavior.cs b/src/Valoir.Application/Common/Behaviors/ValidationBehavior.cs
+new file mode 100644
+index 0000000..8184e07
+--- /dev/null
++++ b/src/Valoir.Application/Common/Behaviors/ValidationBehavior.cs
+@@ -0,0 +1,32 @@
++using FluentValidation;
++using MediatR;
++
++namespace Valoir.Application.Common.Behaviors;
++
++/// <summary>
++/// Runs every FluentValidation validator registered for a request before its handler.
++/// Without this pipeline step the validators exist but never execute.
++/// A failure throws <see cref="ValidationException"/>, which the API turns into a 400 with each field's message.
++/// </summary>
++public sealed class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
++    where TRequest : notnull
++{
++    private readonly IEnumerable<IValidator<TRequest>> _validators;
++
++    public ValidationBehavior(IEnumerable<IValidator<TRequest>> validators) => _validators = validators;
++
++    public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken ct)
++    {
++        if (!_validators.Any())
++            return await next();
++
++        var context = new ValidationContext<TRequest>(request);
++        var results = await Task.WhenAll(_validators.Select(v => v.ValidateAsync(context, ct)));
++        var failures = results.SelectMany(r => r.Errors).Where(f => f is not null).ToList();
++
++        if (failures.Count > 0)
++            throw new ValidationException(failures);
++
++        return await next();
++    }
++}
+diff --git a/src/Valoir.Application/Seller/SellerOrderHandlers.cs b/src/Valoir.Application/Seller/SellerOrderHandlers.cs
+index 6b20ee9..8ce2d7d 100644
+--- a/src/Valoir.Application/Seller/SellerOrderHandlers.cs
++++ b/src/Valoir.Application/Seller/SellerOrderHandlers.cs
+@@ -103,7 +103,7 @@ public class ProcessSellerOrderHandler : IRequestHandler<ProcessSellerOrderComma
+         var boutique = await _db.Boutiques.FirstOrDefaultAsync(b => b.OwnerUserId == uid, ct)
+             ?? throw new DomainException("No boutique.");
+         return await _db.VendorOrders.FirstOrDefaultAsync(v => v.Id == id && v.BoutiqueId == boutique.Id, ct)
+-            ?? throw new DomainException("Order not found.");
++            ?? throw new NotFoundException("Order not found.");
+     }
+ }
+ 
+@@ -119,7 +119,7 @@ public class ShipSellerOrderHandler : IRequestHandler<ShipSellerOrderCommand>
+         var boutique = await _db.Boutiques.FirstOrDefaultAsync(b => b.OwnerUserId == uid, ct)
+             ?? throw new DomainException("No boutique.");
+         var vo = await _db.VendorOrders.FirstOrDefaultAsync(v => v.Id == request.VendorOrderId && v.BoutiqueId == boutique.Id, ct)
+-            ?? throw new DomainException("Order not found.");
++            ?? throw new NotFoundException("Order not found.");
+         vo.MarkShipped(request.TrackingNumber, request.Carrier);
+ 
+         var order = await _db.Orders.FirstAsync(o => o.Id == vo.OrderId, ct);
+diff --git a/src/Valoir.Domain/Exceptions/DomainException.cs b/src/Valoir.Domain/Exceptions/DomainException.cs
+index d9202d9..9e8f80f 100644
+--- a/src/Valoir.Domain/Exceptions/DomainException.cs
++++ b/src/Valoir.Domain/Exceptions/DomainException.cs
+@@ -1,7 +1,23 @@
+ namespace Valoir.Domain.Exceptions;
+ 
++/// <summary>A business rule was broken. The API answers 400 with the message.</summary>
+ public class DomainException : Exception
+ {
+     public DomainException(string message) : base(message) { }
+     public DomainException(string message, Exception inner) : base(message, inner) { }
+ }
++
++/// <summary>
++/// The resource does not exist, or it belongs to someone else. Both answer 404 so the API never
++/// confirms that another user's order, address or product exists.
++/// </summary>
++public class NotFoundException : DomainException
++{
++    public NotFoundException(string message) : base(message) { }
++}
++
++/// <summary>The caller is signed in but their role does not allow this action. The API answers 403.</summary>
++public class ForbiddenException : DomainException
++{
++    public ForbiddenException(string message) : base(message) { }
++}
+diff --git a/src/Valoir.Infrastructure/Identity/SuperAdminSeeder.cs b/src/Valoir.Infrastructure/Identity/SuperAdminSeeder.cs
+index a2ae91f..fcdd863 100644
+--- a/src/Valoir.Infrastructure/Identity/SuperAdminSeeder.cs
++++ b/src/Valoir.Infrastructure/Identity/SuperAdminSeeder.cs
+@@ -1,14 +1,21 @@
+ using Microsoft.AspNetCore.Identity;
+ using Microsoft.Extensions.Configuration;
+ using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Hosting;
+ using Microsoft.Extensions.Logging;
+ 
+ namespace Valoir.Infrastructure.Identity;
+ 
+ /// <summary>
+-/// Idempotent SuperAdmin role + account seeder.
+-/// Credentials MUST come from configuration / environment variables.
+-/// Never hard-code passwords.
++/// Creates the roles and the first SuperAdmin account. Idempotent.
++///
++/// Rules:
++/// - Credentials come only from configuration / environment variables, never from code.
++/// - It never promotes an account that already exists. Anyone can register with the configured
++///   email before the first seed runs; promoting that account would hand SuperAdmin to a stranger.
++/// - Outside Development it refuses the development password and anything that looks like a template.
++/// - Deployed environments run it from the migration job (<c>--migrate</c>), so the web container
++///   does not need the SuperAdmin password at all.
+ /// </summary>
+ public static class SuperAdminSeeder
+ {
+@@ -17,90 +24,145 @@ public static class SuperAdminSeeder
+     public const string VendorRole = "Vendor";
+     public const string BuyerRole = "Buyer";
+ 
+-    public static async Task SeedAsync(IServiceProvider services)
++    private static readonly string[] AllRoles = { SuperAdminRole, AdminRole, VendorRole, BuyerRole };
++
++    // Shipped in appsettings.Development.json; must never protect a real deployment.
++    private const string DevelopmentPassword = "SuperAdmin@Valoir2026!";
++
++    /// <summary>Roles only. Safe to run on every web start.</summary>
++    public static async Task SeedRolesAsync(IServiceProvider services)
++    {
++        using var scope = services.CreateScope();
++        var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
++        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("SuperAdminSeeder");
++        await EnsureRolesAsync(roleManager, logger);
++    }
++
++    /// <summary>Roles plus the SuperAdmin account, when its credentials are configured.</summary>
++    public static async Task<SeedOutcome> SeedAsync(IServiceProvider services)
+     {
+         using var scope = services.CreateScope();
+         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+         var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
++        var env = scope.ServiceProvider.GetService<IHostEnvironment>();
+         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("SuperAdminSeeder");
+ 
+-        // 1. Ensure roles exist (idempotent)
+-        foreach (var roleName in new[] { SuperAdminRole, AdminRole, VendorRole, BuyerRole })
+-        {
+-            if (!await roleManager.RoleExistsAsync(roleName))
+-            {
+-                var result = await roleManager.CreateAsync(new IdentityRole<Guid>(roleName));
+-                if (!result.Succeeded)
+-                    logger.LogError("Failed to create role {Role}: {Errors}", roleName, string.Join(", ", result.Errors.Select(e => e.Description)));
+-                else
+-                    logger.LogInformation("Created role {Role}", roleName);
+-            }
+-        }
++        await EnsureRolesAsync(roleManager, logger);
+ 
+-        // 2. Read credentials from configuration (never hard-coded)
+-        var email = config["SuperAdmin:Email"] ?? Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_EMAIL");
+-        var password = config["SuperAdmin:Password"] ?? Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_PASSWORD");
+-        var fullName = config["SuperAdmin:FullName"] ?? "VALOIR Super Administrator";
++        var email = FirstNonEmpty(config["SuperAdmin:Email"], Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_EMAIL"))
++            ?.Trim().ToLowerInvariant();
++        var password = FirstNonEmpty(config["SuperAdmin:Password"], Environment.GetEnvironmentVariable("VALOIR_SUPERADMIN_PASSWORD"));
++        var fullName = FirstNonEmpty(config["SuperAdmin:FullName"]) ?? "VALOIR Super Administrator";
+ 
+-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
++        if (email is null)
+         {
+-            logger.LogWarning(
+-                "SuperAdmin credentials not configured. Set SuperAdmin:Email / SuperAdmin:Password in appsettings or " +
+-                "VALOIR_SUPERADMIN_EMAIL / VALOIR_SUPERADMIN_PASSWORD environment variables. Skipping seed.");
+-            return;
++            logger.LogInformation("SuperAdmin email not configured; skipping account seed.");
++            return SeedOutcome.NotConfigured;
+         }
+ 
+-        // 3. Create or update the SuperAdmin user (idempotent)
+         var user = await userManager.FindByEmailAsync(email);
+-        if (user is null)
++        if (user is not null)
+         {
+-            user = new ApplicationUser
++            if (await userManager.IsInRoleAsync(user, SuperAdminRole))
+             {
+-                Id = Guid.NewGuid(),
+-                UserName = email,
+-                Email = email,
+-                EmailConfirmed = true,
+-                FullName = fullName,
+-                HasAcceptedTerms = true,
+-                AcceptedTermsAt = DateTime.UtcNow,
+-                HasAcceptedPrivacyPolicy = true,
+-                AcceptedPrivacyPolicyAt = DateTime.UtcNow,
+-                PreferredLanguage = "en",
+-                PreferredTheme = "system",
+-                AccountStatus = Domain.Enums.UserAccountStatus.Active,
+-                CreatedAt = DateTime.UtcNow
+-            };
+-
+-            var createResult = await userManager.CreateAsync(user, password);
+-            if (!createResult.Succeeded)
+-            {
+-                logger.LogError("Failed to create SuperAdmin user: {Errors}",
+-                    string.Join(", ", createResult.Errors.Select(e => e.Description)));
+-                return;
++                // Older seeds created SuperAdmin without Admin; Admin endpoints need both.
++                if (!await userManager.IsInRoleAsync(user, AdminRole))
++                    await userManager.AddToRoleAsync(user, AdminRole);
++                logger.LogInformation("SuperAdmin {Email} already exists.", email);
++                return SeedOutcome.AlreadyExists;
+             }
+-            logger.LogInformation("Created SuperAdmin user {Email}", email);
++
++            // Never promote. Someone registered this email first (or it is a normal account).
++            logger.LogCritical(
++                "SuperAdmin seed refused: {Email} already belongs to an account that is not a SuperAdmin. " +
++                "It was NOT promoted. Configure a different SuperAdmin email, or promote the account by hand " +
++                "in the database after confirming who owns it.", email);
++            return SeedOutcome.RefusedExistingAccount;
++        }
++
++        if (string.IsNullOrWhiteSpace(password))
++        {
++            logger.LogWarning("SuperAdmin password not configured; account {Email} was not created.", email);
++            return SeedOutcome.NotConfigured;
++        }
++
++        var isDevelopment = env is null || env.IsDevelopment() || env.IsEnvironment("Testing");
++        if (!isDevelopment && (password == DevelopmentPassword || LooksLikePlaceholder(password)))
++        {
++            throw new InvalidOperationException(
++                "CRITICAL SECURITY CONFIGURATION: the SuperAdmin password is the development value or a template. " +
++                "Set a unique 'SuperAdmin__Password' (VALOIR_SUPERADMIN_PASSWORD) for this environment.");
+         }
+-        else
++
++        user = new ApplicationUser
++        {
++            Id = Guid.NewGuid(),
++            UserName = email,
++            Email = email,
++            EmailConfirmed = true,
++            FullName = fullName,
++            HasAcceptedTerms = true,
++            AcceptedTermsAt = DateTime.UtcNow,
++            HasAcceptedPrivacyPolicy = true,
++            AcceptedPrivacyPolicyAt = DateTime.UtcNow,
++            PreferredLanguage = "en",
++            PreferredTheme = "system",
++            AccountStatus = Domain.Enums.UserAccountStatus.Active,
++            CreatedAt = DateTime.UtcNow
++        };
++
++        // Identity applies the password policy (12+ chars, upper, lower, digit, symbol).
++        var created = await userManager.CreateAsync(user, password);
++        if (!created.Succeeded)
+         {
+-            logger.LogInformation("SuperAdmin user {Email} already exists", email);
++            var errors = string.Join(", ", created.Errors.Select(e => e.Description));
++            if (!isDevelopment)
++                throw new InvalidOperationException($"SuperAdmin account could not be created: {errors}");
++            logger.LogError("SuperAdmin account could not be created: {Errors}", errors);
++            return SeedOutcome.Failed;
+         }
+ 
+-        // 4. Ensure SuperAdmin role is assigned (and only SuperAdmin can hold it via policy)
+-        if (!await userManager.IsInRoleAsync(user, SuperAdminRole))
++        // SuperAdmin also holds Admin so every [Authorize(Roles = "Admin")] endpoint accepts it.
++        var roles = await userManager.AddToRolesAsync(user, new[] { SuperAdminRole, AdminRole });
++        if (!roles.Succeeded)
+         {
+-            var roleResult = await userManager.AddToRoleAsync(user, SuperAdminRole);
+-            if (!roleResult.Succeeded)
+-                logger.LogError("Failed to assign SuperAdmin role: {Errors}",
+-                    string.Join(", ", roleResult.Errors.Select(e => e.Description)));
+-            else
+-                logger.LogInformation("Assigned SuperAdmin role to {Email}", email);
++            await userManager.DeleteAsync(user);
++            throw new InvalidOperationException(
++                "SuperAdmin roles could not be assigned: " + string.Join(", ", roles.Errors.Select(e => e.Description)));
+         }
+ 
+-        // Also ensure Admin role for backward compatibility with existing [Authorize(Roles = "Admin")]
+-        if (!await userManager.IsInRoleAsync(user, AdminRole))
++        logger.LogInformation("Created SuperAdmin {Email}.", email);
++        return SeedOutcome.Created;
++    }
++
++    private static async Task EnsureRolesAsync(RoleManager<IdentityRole<Guid>> roleManager, ILogger logger)
++    {
++        foreach (var roleName in AllRoles)
+         {
+-            await userManager.AddToRoleAsync(user, AdminRole);
++            if (await roleManager.RoleExistsAsync(roleName)) continue;
++
++            var result = await roleManager.CreateAsync(new IdentityRole<Guid>(roleName));
++            if (!result.Succeeded)
++                throw new InvalidOperationException(
++                    $"Role {roleName} could not be created: " + string.Join(", ", result.Errors.Select(e => e.Description)));
++            logger.LogInformation("Created role {Role}", roleName);
+         }
+     }
++
++    private static string? FirstNonEmpty(params string?[] values) =>
++        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
++
++    private static bool LooksLikePlaceholder(string value) =>
++        value.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase)
++        || value.Contains("REPLACE_WITH", StringComparison.OrdinalIgnoreCase);
++}
++
++public enum SeedOutcome
++{
++    NotConfigured,
++    Created,
++    AlreadyExists,
++    RefusedExistingAccount,
++    Failed
+ }
+diff --git a/src/Valoir.Infrastructure/Services/AuthHandlers.cs b/src/Valoir.Infrastructure/Services/AuthHandlers.cs
+index d9be7eb..5577e0c 100644
+--- a/src/Valoir.Infrastructure/Services/AuthHandlers.cs
++++ b/src/Valoir.Infrastructure/Services/AuthHandlers.cs
+@@ -10,6 +10,7 @@ using Valoir.Domain.Entities;
+ using Valoir.Domain.Enums;
+ using Valoir.Domain.Exceptions;
+ using Valoir.Infrastructure.Identity;
++using Valoir.Infrastructure.Persistence;
+ 
+ namespace Valoir.Infrastructure.Services;
+ 
+@@ -180,13 +181,16 @@ public class LoginHandler : IRequestHandler<LoginCommand, AuthResponse>
+         var user = await _users.FindByEmailAsync(cmd.Request.Email.Trim().ToLowerInvariant())
+             ?? throw new DomainException("Invalid email or password.");
+ 
+-        if (user.AccountStatus == UserAccountStatus.Suspended)
+-            throw new DomainException("Account is suspended.");
+-
+         var check = await _signIn.CheckPasswordSignInAsync(user, cmd.Request.Password, lockoutOnFailure: true);
++        if (check.IsLockedOut)
++            throw new DomainException("Too many failed attempts. Try again in 15 minutes.");
+         if (!check.Succeeded)
+             throw new DomainException("Invalid email or password.");
+ 
++        // Checked after the password, so the API never tells a stranger which emails are suspended.
++        if (user.AccountStatus == UserAccountStatus.Suspended)
++            throw new DomainException("Account is suspended.");
++
+         var roles = await _users.GetRolesAsync(user);
+         Guid? boutiqueId = null;
+         string? boutiqueStatus = null;
+@@ -211,49 +215,64 @@ public class LoginHandler : IRequestHandler<LoginCommand, AuthResponse>
+ public class RefreshTokenHandler : IRequestHandler<RefreshTokenCommand, AuthResponse>
+ {
+     private readonly UserManager<ApplicationUser> _users;
+-    private readonly IValoirDbContext _db;
++    private readonly ValoirDbContext _db;
+     private readonly ITokenService _tokens;
+ 
+-    public RefreshTokenHandler(UserManager<ApplicationUser> users, IValoirDbContext db, ITokenService tokens)
++    public RefreshTokenHandler(UserManager<ApplicationUser> users, ValoirDbContext db, ITokenService tokens)
+     {
+         _users = users;
+         _db = db;
+         _tokens = tokens;
+     }
+ 
++    /// <summary>
++    /// Rotates a refresh token exactly once. The old token is claimed with a conditional UPDATE
++    /// (<c>WHERE RevokedAt IS NULL</c>), so when two requests present the same token at the same
++    /// moment only one of them gets a new token. The other is treated as reuse: every session of
++    /// that user is revoked, because a token presented twice may have been stolen.
++    /// </summary>
+     public async Task<AuthResponse> Handle(RefreshTokenCommand cmd, CancellationToken ct)
+     {
+         var hash = _tokens.HashToken(cmd.RefreshToken);
+-        var stored = await _db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct)
+-            ?? throw new DomainException("Invalid refresh token.");
++        var stored = await _db.RefreshTokens.AsNoTracking().FirstOrDefaultAsync(t => t.TokenHash == hash, ct)
++            ?? throw new UnauthorizedAccessException("Your session has ended. Please sign in again.");
+ 
+-        // Reuse detection: if already revoked, revoke all active tokens for this user
+         if (stored.IsRevoked)
+         {
+-            var active = await _db.RefreshTokens
+-                .Where(t => t.UserId == stored.UserId && t.RevokedAt == null && t.ExpiresAt > DateTime.UtcNow)
+-                .ToListAsync(ct);
+-            foreach (var t in active)
+-                t.Revoke(null, cmd.IpAddress);
+-            await _db.SaveChangesAsync(ct);
+-            throw new DomainException("Refresh token reuse detected. All sessions revoked.");
++            await RevokeAllSessionsAsync(stored.UserId, cmd.IpAddress, ct);
++            throw new UnauthorizedAccessException("Your session has ended. Please sign in again.");
+         }
+ 
+         if (stored.IsExpired)
+-            throw new DomainException("Refresh token expired.");
++            throw new UnauthorizedAccessException("Your session has expired. Please sign in again.");
+ 
+         var user = await _users.FindByIdAsync(stored.UserId.ToString())
+-            ?? throw new DomainException("User not found.");
++            ?? throw new UnauthorizedAccessException("Your session has ended. Please sign in again.");
+ 
+         if (user.AccountStatus == UserAccountStatus.Suspended)
+-            throw new DomainException("Account is suspended.");
++        {
++            await RevokeAllSessionsAsync(user.Id, cmd.IpAddress, ct);
++            throw new UnauthorizedAccessException("Account is suspended.");
++        }
+ 
+-        // Rotate
+         var newPlain = _tokens.GenerateRefreshToken();
+         var newHash = _tokens.HashToken(newPlain);
+         var newExp = DateTime.UtcNow.AddDays(14);
+-        stored.Revoke(newHash, cmd.IpAddress);
++
++        var relational = _db.Database.IsRelational();
++        await using var tx = relational ? await _db.Database.BeginTransactionAsync(ct) : null;
++
++        if (!await TryClaimAsync(stored.Id, newHash, cmd.IpAddress, ct))
++        {
++            // Someone rotated this token a moment ago: same token used twice.
++            if (tx is not null) await tx.RollbackAsync(CancellationToken.None);
++            await RevokeAllSessionsAsync(user.Id, cmd.IpAddress, ct);
++            throw new UnauthorizedAccessException("Your session has ended. Please sign in again.");
++        }
++
+         _db.RefreshTokens.Add(RefreshToken.Create(user.Id, newHash, newExp, cmd.IpAddress));
++        await _db.SaveChangesAsync(ct);
++        if (tx is not null) await tx.CommitAsync(ct);
+ 
+         var roles = await _users.GetRolesAsync(user);
+         Guid? boutiqueId = null;
+@@ -265,11 +284,58 @@ public class RefreshTokenHandler : IRequestHandler<RefreshTokenCommand, AuthResp
+         }
+ 
+         var (access, accessExp) = _tokens.CreateAccessToken(user.Id, user.Email!, roles, boutiqueId);
+-        await _db.SaveChangesAsync(ct);
+-
+         return new AuthResponse(access, newPlain, accessExp, newExp, user.Id, user.Email!, user.FullName ?? "",
+             roles.ToList(), boutiqueId, boutiqueStatus);
+     }
++
++    private async Task<bool> TryClaimAsync(Guid tokenId, string replacedBy, string? ip, CancellationToken ct)
++    {
++        var now = DateTime.UtcNow;
++        if (_db.Database.IsRelational())
++        {
++            var rows = await _db.RefreshTokens
++                .Where(t => t.Id == tokenId && t.RevokedAt == null)
++                .ExecuteUpdateAsync(set => set
++                    .SetProperty(t => t.RevokedAt, now)
++                    .SetProperty(t => t.ReplacedByTokenHash, replacedBy)
++                    .SetProperty(t => t.RevokedByIp, ip)
++                    .SetProperty(t => t.UpdatedAt, now), ct);
++            return rows == 1;
++        }
++
++        // In-memory provider (API tests): no concurrent writers, a tracked update is enough.
++        var token = await _db.RefreshTokens.FirstAsync(t => t.Id == tokenId, ct);
++        if (token.IsRevoked) return false;
++        token.Revoke(replacedBy, ip);
++        await _db.SaveChangesAsync(ct);
++        return true;
++    }
++
++    private async Task RevokeAllSessionsAsync(Guid userId, string? ip, CancellationToken ct)
++        => await SessionRevocation.RevokeAllAsync(_db, userId, ip, ct);
++}
++
++/// <summary>Ends every active session of a user (reuse detection, suspension).</summary>
++public static class SessionRevocation
++{
++    public static async Task<int> RevokeAllAsync(ValoirDbContext db, Guid userId, string? ip, CancellationToken ct)
++    {
++        var now = DateTime.UtcNow;
++        if (db.Database.IsRelational())
++        {
++            return await db.RefreshTokens
++                .Where(t => t.UserId == userId && t.RevokedAt == null)
++                .ExecuteUpdateAsync(set => set
++                    .SetProperty(t => t.RevokedAt, now)
++                    .SetProperty(t => t.RevokedByIp, ip)
++                    .SetProperty(t => t.UpdatedAt, now), ct);
++        }
++
++        var active = await db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null).ToListAsync(ct);
++        foreach (var t in active) t.Revoke(null, ip);
++        await db.SaveChangesAsync(ct);
++        return active.Count;
++    }
+ }
+ 
+ public class LogoutHandler : IRequestHandler<LogoutCommand>
+diff --git a/src/Valoir.Infrastructure/Services/CurrentUserService.cs b/src/Valoir.Infrastructure/Services/CurrentUserService.cs
+index fd1a9d8..8479097 100644
+--- a/src/Valoir.Infrastructure/Services/CurrentUserService.cs
++++ b/src/Valoir.Infrastructure/Services/CurrentUserService.cs
+@@ -27,9 +27,9 @@ public class CurrentUserService : ICurrentUserService
+ 
+     public bool IsInRole(string role) => _http.HttpContext?.User?.IsInRole(role) == true;
+ 
+-    public string? IpAddress =>
+-        _http.HttpContext?.Connection?.RemoteIpAddress?.ToString()
+-        ?? _http.HttpContext?.Request?.Headers["X-Forwarded-For"].FirstOrDefault();
++    // The forwarded-headers step replaces RemoteIpAddress with the client IP when the request came
++    // through a trusted proxy. Reading X-Forwarded-For directly would trust whatever the client sent.
++    public string? IpAddress => _http.HttpContext?.Connection?.RemoteIpAddress?.ToString();
+ 
+     public string? CorrelationId =>
+         _http.HttpContext?.Request?.Headers["X-Correlation-ID"].FirstOrDefault()
+diff --git a/src/Valoir.Infrastructure/Services/JwtTokenService.cs b/src/Valoir.Infrastructure/Services/JwtTokenService.cs
+index 4da1d7c..9e62683 100644
+--- a/src/Valoir.Infrastructure/Services/JwtTokenService.cs
++++ b/src/Valoir.Infrastructure/Services/JwtTokenService.cs
+@@ -19,8 +19,12 @@ public class JwtTokenService : ITokenService
+     public JwtTokenService(IConfiguration config)
+     {
+         _config = config;
+-        var key = config["Jwt:Key"] ?? Environment.GetEnvironmentVariable("VALOIR_JWT_KEY")
+-            ?? "DEV_ONLY_CHANGE_ME_TO_A_LONG_RANDOM_SECRET_KEY_32CHARS_MIN";
++        // Program.cs resolves and validates the key (required, 32+ chars, no template outside
++        // Development) and writes it to Jwt:Key. No fallback here: a token service without a
++        // key must fail, never sign with a value anyone can read in the source.
++        var key = config["Jwt:Key"];
++        if (string.IsNullOrWhiteSpace(key) || key.Length < 32)
++            throw new InvalidOperationException("Jwt:Key is missing or shorter than 32 characters.");
+         _key = Encoding.UTF8.GetBytes(key);
+         _issuer = config["Jwt:Issuer"] ?? "valoir.luxury";
+         _audience = config["Jwt:Audience"] ?? "valoir.luxury";
+diff --git a/src/Valoir.Infrastructure/Services/RedisInventoryReservationService.cs b/src/Valoir.Infrastructure/Services/RedisInventoryReservationService.cs
+index 1a68546..88a9aac 100644
+--- a/src/Valoir.Infrastructure/Services/RedisInventoryReservationService.cs
++++ b/src/Valoir.Infrastructure/Services/RedisInventoryReservationService.cs
+@@ -156,12 +156,16 @@ public class RedisInventoryReservationService : IInventoryReservationService
+             var alreadyConfirmed = 0;
+             var released = new List<Guid>();
+ 
++            // One lock + one refresh per variant: an order can hold several reservations on
++            // the same variant, and re-reading it between them would drop unsaved changes.
++            var variants = await LockVariantsAsync(reservations.Where(r => r.IsActive).Select(r => r.VariantId), ct);
++
+             foreach (var reservation in reservations)
+             {
+                 if (reservation.IsConfirmed) { alreadyConfirmed++; continue; }
+                 if (reservation.IsReleased) { released.Add(reservation.Id); continue; }
+ 
+-                var variant = await LockVariantAsync(reservation.VariantId, ct)
++                var variant = variants.GetValueOrDefault(reservation.VariantId)
+                     ?? throw new DomainException($"Variant {reservation.VariantId} not found.");
+ 
+                 variant.ConfirmSale(reservation.Quantity);
+@@ -216,9 +220,12 @@ public class RedisInventoryReservationService : IInventoryReservationService
+             var reservations = await LockOrderReservationsAsync(orderId, ct);
+             var changed = false;
+ 
+-            foreach (var reservation in reservations.Where(r => r.IsActive))
++            var active = reservations.Where(r => r.IsActive).ToList();
++            var variants = await LockVariantsAsync(active.Select(r => r.VariantId), ct);
++
++            foreach (var reservation in active)
+             {
+-                var variant = await LockVariantAsync(reservation.VariantId, ct);
++                var variant = variants.GetValueOrDefault(reservation.VariantId);
+                 variant?.ReleaseReservation(reservation.Quantity);
+                 reservation.Release();
+                 changed = true;
+@@ -274,6 +281,18 @@ public class RedisInventoryReservationService : IInventoryReservationService
+         return await _db.ProductVariants.FirstOrDefaultAsync(v => v.Id == variantId, ct);
+     }
+ 
++    /// <summary>Locks each distinct variant once, in id order (same order everywhere, so no deadlock).</summary>
++    private async Task<Dictionary<Guid, ProductVariant>> LockVariantsAsync(IEnumerable<Guid> variantIds, CancellationToken ct)
++    {
++        var locked = new Dictionary<Guid, ProductVariant>();
++        foreach (var id in variantIds.Distinct().OrderBy(id => id))
++        {
++            var variant = await LockVariantAsync(id, ct);
++            if (variant is not null) locked[id] = variant;
++        }
++        return locked;
++    }
++
+     private async Task<InventoryReservation?> LockReservationAsync(Guid reservationId, CancellationToken ct)
+     {
+         if (_db.Database.IsRelational())
+diff --git a/src/Valoir.Infrastructure/Services/UserAdminHandlers.cs b/src/Valoir.Infrastructure/Services/UserAdminHandlers.cs
+index 917afef..08db645 100644
+--- a/src/Valoir.Infrastructure/Services/UserAdminHandlers.cs
++++ b/src/Valoir.Infrastructure/Services/UserAdminHandlers.cs
+@@ -11,34 +11,68 @@ using Valoir.Infrastructure.Persistence;
+ 
+ namespace Valoir.Infrastructure.Services;
+ 
++/// <summary>
++/// Who may suspend or reactivate whom:
++/// - nobody acts on their own account;
++/// - a SuperAdmin account is never suspended through the API;
++/// - only a SuperAdmin may suspend or reactivate an Admin (Admins cannot remove each other).
++/// </summary>
++internal static class AdminTargetRules
++{
++    public static async Task EnsureCanManageAsync(
++        UserManager<ApplicationUser> users, ICurrentUserService current, ApplicationUser target, string action)
++    {
++        var actorId = current.UserId ?? throw new UnauthorizedAccessException("Not authenticated.");
++        if (target.Id == actorId)
++            throw new ForbiddenException($"You cannot {action} your own account.");
++
++        if (await users.IsInRoleAsync(target, SuperAdminSeeder.SuperAdminRole))
++            throw new ForbiddenException($"A SuperAdmin account cannot be {action}ed here.");
++
++        if (await users.IsInRoleAsync(target, SuperAdminSeeder.AdminRole)
++            && !current.IsInRole(SuperAdminSeeder.SuperAdminRole))
++            throw new ForbiddenException($"Only a SuperAdmin can {action} an Admin account.");
++    }
++}
++
+ public class SuspendUserHandler : IRequestHandler<SuspendUserCommand>
+ {
+     private readonly UserManager<ApplicationUser> _users;
+     private readonly IAdminAuditService _audit;
++    private readonly ICurrentUserService _current;
++    private readonly ValoirDbContext _db;
+ 
+-    public SuspendUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit)
++    public SuspendUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit,
++        ICurrentUserService current, ValoirDbContext db)
+     {
+         _users = users;
+         _audit = audit;
++        _current = current;
++        _db = db;
+     }
+ 
+     public async Task Handle(SuspendUserCommand request, CancellationToken ct)
+     {
+         var user = await _users.FindByIdAsync(request.UserId.ToString())
+-            ?? throw new DomainException("User not found.");
++            ?? throw new NotFoundException("User not found.");
+ 
+-        if (await _users.IsInRoleAsync(user, SuperAdminSeeder.SuperAdminRole))
+-            throw new DomainException("Cannot suspend a SuperAdmin account.");
++        await AdminTargetRules.EnsureCanManageAsync(_users, _current, user, "suspend");
+ 
+         var prev = user.AccountStatus;
+         user.AccountStatus = UserAccountStatus.Suspended;
+         user.SuspendedAt = DateTime.UtcNow;
+         user.SuspensionReason = request.Reason.Trim();
+-        await _users.UpdateAsync(user);
++        var updated = await _users.UpdateAsync(user);
++        if (!updated.Succeeded)
++            throw new DomainException(string.Join("; ", updated.Errors.Select(e => e.Description)));
++
++        // Their refresh tokens stop working now; the current access token lapses within its lifetime
++        // (15 minutes) and open realtime connections close with it.
++        var revoked = await SessionRevocation.RevokeAllAsync(_db, user.Id, _current.IpAddress, ct);
+ 
+         await _audit.LogAsync("User.Suspend", "User", user.Id,
+             previousValue: new { Status = prev },
+-            newValue: new { Status = user.AccountStatus },
++            newValue: new { Status = user.AccountStatus, RevokedSessions = revoked },
+             reason: request.Reason, ct: ct);
+     }
+ }
+@@ -47,23 +81,29 @@ public class ReactivateUserHandler : IRequestHandler<ReactivateUserCommand>
+ {
+     private readonly UserManager<ApplicationUser> _users;
+     private readonly IAdminAuditService _audit;
++    private readonly ICurrentUserService _current;
+ 
+-    public ReactivateUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit)
++    public ReactivateUserHandler(UserManager<ApplicationUser> users, IAdminAuditService audit, ICurrentUserService current)
+     {
+         _users = users;
+         _audit = audit;
++        _current = current;
+     }
+ 
+     public async Task Handle(ReactivateUserCommand request, CancellationToken ct)
+     {
+         var user = await _users.FindByIdAsync(request.UserId.ToString())
+-            ?? throw new DomainException("User not found.");
++            ?? throw new NotFoundException("User not found.");
++
++        await AdminTargetRules.EnsureCanManageAsync(_users, _current, user, "reactivate");
+ 
+         var prev = user.AccountStatus;
+         user.AccountStatus = UserAccountStatus.Active;
+         user.SuspendedAt = null;
+         user.SuspensionReason = null;
+-        await _users.UpdateAsync(user);
++        var updated = await _users.UpdateAsync(user);
++        if (!updated.Succeeded)
++            throw new DomainException(string.Join("; ", updated.Errors.Select(e => e.Description)));
+ 
+         await _audit.LogAsync("User.Reactivate", "User", user.Id,
+             previousValue: new { Status = prev },
+diff --git a/src/Valoir.WebApi/Controllers/AuthController.cs b/src/Valoir.WebApi/Controllers/AuthController.cs
+index e24008f..7a71f7b 100644
+--- a/src/Valoir.WebApi/Controllers/AuthController.cs
++++ b/src/Valoir.WebApi/Controllers/AuthController.cs
+@@ -16,9 +16,8 @@ public class AuthController : ControllerBase
+ 
+     public AuthController(ISender mediator) => _mediator = mediator;
+ 
+-    private string? ClientIp =>
+-        HttpContext.Connection.RemoteIpAddress?.ToString()
+-        ?? Request.Headers["X-Forwarded-For"].FirstOrDefault();
++    // Real client IP once UseForwardedHeaders has run; never the raw X-Forwarded-For header.
++    private string? ClientIp => HttpContext.Connection.RemoteIpAddress?.ToString();
+ 
+     [HttpPost("register-buyer")]
+     [AllowAnonymous]
+diff --git a/src/Valoir.WebApi/Controllers/SellerController.cs b/src/Valoir.WebApi/Controllers/SellerController.cs
+index 5c728b6..51dd175 100644
+--- a/src/Valoir.WebApi/Controllers/SellerController.cs
++++ b/src/Valoir.WebApi/Controllers/SellerController.cs
+@@ -7,7 +7,7 @@ namespace Valoir.WebApi.Controllers;
+ 
+ [ApiController]
+ [Route("api/v1/seller")]
+-[Authorize(Roles = "Vendor,Admin,SuperAdmin")]
++[Authorize(Roles = "Vendor")]
+ public class SellerController : ControllerBase
+ {
+     private readonly ISender _mediator;
+diff --git a/src/Valoir.WebApi/Hubs/MarketplaceHub.cs b/src/Valoir.WebApi/Hubs/MarketplaceHub.cs
+index 633b704..689a6d7 100644
+--- a/src/Valoir.WebApi/Hubs/MarketplaceHub.cs
++++ b/src/Valoir.WebApi/Hubs/MarketplaceHub.cs
+@@ -1,11 +1,24 @@
++using System.Security.Claims;
+ using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Identity;
+ using Microsoft.AspNetCore.SignalR;
++using Microsoft.EntityFrameworkCore;
++using Valoir.Domain.Enums;
++using Valoir.Infrastructure.Identity;
++using Valoir.Infrastructure.Persistence;
+ 
+ namespace Valoir.WebApi.Hubs;
+ 
+ /// <summary>
+ /// Real-time hub for vendor order alerts and admin notifications.
+-/// Group "admin" is restricted to Admin/SuperAdmin roles.
++///
++/// Group membership is decided only on the server, from the database, when a connection opens:
++/// - "admin": the account currently holds Admin or SuperAdmin;
++/// - "vendor:{boutiqueId}": the account currently owns that boutique.
++/// Claims in the token are not enough on their own: a token issued before a role was removed or a
++/// boutique changed hands would otherwise keep its old groups until it expires. Clients cannot join
++/// or leave groups themselves, and the connection closes when its access token expires
++/// (CloseOnAuthenticationExpiration in Program.cs).
+ /// </summary>
+ [Authorize]
+ public class MarketplaceHub : Hub
+@@ -13,41 +26,49 @@ public class MarketplaceHub : Hub
+     public const string AdminGroup = "admin";
+     public const string VendorGroupPrefix = "vendor:";
+ 
++    private readonly UserManager<ApplicationUser> _users;
++    private readonly ValoirDbContext _db;
++    private readonly ILogger<MarketplaceHub> _logger;
++
++    public MarketplaceHub(UserManager<ApplicationUser> users, ValoirDbContext db, ILogger<MarketplaceHub> logger)
++    {
++        _users = users;
++        _db = db;
++        _logger = logger;
++    }
++
+     public override async Task OnConnectedAsync()
+     {
+-        var user = Context.User;
+-        if (user?.IsInRole("SuperAdmin") == true || user?.IsInRole("Admin") == true)
++        var userIdValue = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier) ?? Context.User?.FindFirstValue("sub");
++        var user = Guid.TryParse(userIdValue, out var userId) ? await _users.FindByIdAsync(userId.ToString()) : null;
++
++        if (user is null || user.AccountStatus == UserAccountStatus.Suspended)
+         {
+-            await Groups.AddToGroupAsync(Context.ConnectionId, AdminGroup);
++            _logger.LogInformation("Hub connection refused for {UserId}: unknown or suspended account.", userIdValue);
++            Context.Abort();
++            return;
+         }
+ 
+-        // Vendors join their own boutique group via store_id claim
+-        var storeId = user?.FindFirst("store_id")?.Value;
+-        if (!string.IsNullOrEmpty(storeId) && user?.IsInRole("Vendor") == true)
++        var roles = await _users.GetRolesAsync(user);
++
++        if (roles.Contains(SuperAdminSeeder.SuperAdminRole) || roles.Contains(SuperAdminSeeder.AdminRole))
++            await Groups.AddToGroupAsync(Context.ConnectionId, AdminGroup);
++
++        if (roles.Contains(SuperAdminSeeder.VendorRole))
+         {
+-            await Groups.AddToGroupAsync(Context.ConnectionId, VendorGroupPrefix + storeId);
++            var boutiqueId = await _db.Boutiques.AsNoTracking()
++                .Where(b => b.OwnerUserId == user.Id)
++                .Select(b => (Guid?)b.Id)
++                .FirstOrDefaultAsync(Context.ConnectionAborted);
++
++            if (boutiqueId.HasValue)
++                await Groups.AddToGroupAsync(Context.ConnectionId, VendorGroupPrefix + boutiqueId.Value);
+         }
+ 
+         await base.OnConnectedAsync();
+     }
+ 
+-    public override async Task OnDisconnectedAsync(Exception? exception)
+-    {
+-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, AdminGroup);
+-        var storeId = Context.User?.FindFirst("store_id")?.Value;
+-        if (!string.IsNullOrEmpty(storeId))
+-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, VendorGroupPrefix + storeId);
+-        await base.OnDisconnectedAsync(exception);
+-    }
+-
+-    /// <summary>Explicit join – still enforces role check server-side.</summary>
+-    public async Task JoinAdminGroup()
+-    {
+-        var user = Context.User;
+-        if (user?.IsInRole("SuperAdmin") != true && user?.IsInRole("Admin") != true)
+-            throw new HubException("Forbidden: admin role required.");
+-        await Groups.AddToGroupAsync(Context.ConnectionId, AdminGroup);
+-    }
++    // SignalR removes a closed connection from all of its groups by itself.
+ }
+ 
+ public static class MarketplaceHubNotifications
+diff --git a/src/Valoir.WebApi/Infrastructure/ApiExceptionHandler.cs b/src/Valoir.WebApi/Infrastructure/ApiExceptionHandler.cs
+new file mode 100644
+index 0000000..c1d2b29
+--- /dev/null
++++ b/src/Valoir.WebApi/Infrastructure/ApiExceptionHandler.cs
+@@ -0,0 +1,68 @@
++using FluentValidation;
++using Microsoft.AspNetCore.Diagnostics;
++using Microsoft.AspNetCore.Mvc;
++using Valoir.Domain.Exceptions;
++
++namespace Valoir.WebApi.Infrastructure;
++
++/// <summary>
++/// Turns exceptions into RFC 7807 problem responses with a status the client can act on.
++/// Expected failures (broken rules, missing or foreign resources, validation) carry their
++/// message in <c>detail</c>; anything else is a 500 whose details stay in the server log.
++/// </summary>
++public sealed class ApiExceptionHandler : IExceptionHandler
++{
++    private readonly IProblemDetailsService _problems;
++    private readonly ILogger<ApiExceptionHandler> _logger;
++
++    public ApiExceptionHandler(IProblemDetailsService problems, ILogger<ApiExceptionHandler> logger)
++    {
++        _problems = problems;
++        _logger = logger;
++    }
++
++    public async ValueTask<bool> TryHandleAsync(HttpContext http, Exception exception, CancellationToken ct)
++    {
++        var problem = exception switch
++        {
++            ValidationException v => Validation(v),
++            NotFoundException e => Problem(StatusCodes.Status404NotFound, "Not found", e.Message),
++            ForbiddenException e => Problem(StatusCodes.Status403Forbidden, "Forbidden", e.Message),
++            UnauthorizedAccessException e => Problem(StatusCodes.Status401Unauthorized, "Unauthorized", e.Message),
++            DomainException e => Problem(StatusCodes.Status400BadRequest, "Request could not be completed", e.Message),
++            _ => null
++        };
++
++        if (problem is null)
++        {
++            _logger.LogError(exception, "Unhandled exception on {Method} {Path}", http.Request.Method, http.Request.Path);
++            problem = Problem(StatusCodes.Status500InternalServerError, "Server error",
++                "Something went wrong on our side. Please try again.");
++        }
++
++        http.Response.StatusCode = problem.Status!.Value;
++        return await _problems.TryWriteAsync(new ProblemDetailsContext
++        {
++            HttpContext = http,
++            ProblemDetails = problem,
++            Exception = exception
++        });
++    }
++
++    private static ProblemDetails Problem(int status, string title, string detail) =>
++        new() { Status = status, Title = title, Detail = detail };
++
++    private static ProblemDetails Validation(ValidationException v)
++    {
++        var errors = v.Errors
++            .GroupBy(e => e.PropertyName.Replace("Request.", ""))
++            .ToDictionary(g => g.Key, g => g.Select(e => e.ErrorMessage).Distinct().ToArray());
++
++        return new ValidationProblemDetails(errors)
++        {
++            Status = StatusCodes.Status400BadRequest,
++            Title = "Please check the highlighted fields",
++            Detail = string.Join(" ", errors.Values.SelectMany(m => m))
++        };
++    }
++}
+diff --git a/src/Valoir.WebApi/Program.cs b/src/Valoir.WebApi/Program.cs
+index f41b5a5..c400598 100644
+--- a/src/Valoir.WebApi/Program.cs
++++ b/src/Valoir.WebApi/Program.cs
+@@ -1,6 +1,8 @@
++using System.Net;
++using System.Text;
+ using System.Threading.RateLimiting;
+ using Microsoft.AspNetCore.RateLimiting;
+-using System.Text;
++using Microsoft.AspNetCore.HttpOverrides;
+ using FluentValidation;
+ using MediatR;
+ using Microsoft.AspNetCore.Authentication.JwtBearer;
+@@ -10,12 +12,14 @@ using Microsoft.EntityFrameworkCore;
+ using Microsoft.IdentityModel.Tokens;
+ using StackExchange.Redis;
+ using Valoir.Application.Admin.Commands;
++using Valoir.Application.Common.Behaviors;
+ using Valoir.Application.Common.Interfaces;
+ using Valoir.Infrastructure.Identity;
+ using Valoir.Infrastructure.Persistence;
+ using Valoir.Infrastructure.Services;
+ using Valoir.WebApi.HealthChecks;
+ using Valoir.WebApi.Hubs;
++using Valoir.WebApi.Infrastructure;
+ 
+ var builder = WebApplication.CreateBuilder(args);
+ 
+@@ -188,6 +192,8 @@ builder.Services.AddMediatR(cfg =>
+ {
+     cfg.RegisterServicesFromAssembly(typeof(ApproveBoutiqueCommand).Assembly);
+     cfg.RegisterServicesFromAssembly(typeof(AuthHandlersMarker).Assembly);
++    // Validators run before every handler; without this they were registered but never executed.
++    cfg.AddOpenBehavior(typeof(ValidationBehavior<,>));
+ });
+ builder.Services.AddValidatorsFromAssembly(typeof(ApproveBoutiqueCommandValidator).Assembly);
+ 
+@@ -197,14 +203,21 @@ builder.Services.AddValidatorsFromAssembly(typeof(ApproveBoutiqueCommandValidato
+ builder.Services.AddRateLimiter(options =>
+ {
+     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+-    options.AddFixedWindowLimiter("auth", opt =>
+-    {
+-        opt.Window = TimeSpan.FromMinutes(1);
+-        opt.PermitLimit = 20;
+-        opt.QueueLimit = 0;
+-    });
++    // One window per client IP. A single shared window let one client lock everyone out of login.
++    // The IP is the real client address once the forwarded-headers step below has run.
++    options.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(
++        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
++        _ => new FixedWindowRateLimiterOptions
++        {
++            Window = TimeSpan.FromMinutes(1),
++            PermitLimit = 20,
++            QueueLimit = 0
++        }));
+ });
+ 
++builder.Services.AddProblemDetails();
++builder.Services.AddExceptionHandler<ApiExceptionHandler>();
++
+ builder.Services.AddControllers();
+ builder.Services.AddEndpointsApiExplorer();
+ builder.Services.AddSwaggerGen();
+@@ -219,16 +232,33 @@ if (!string.IsNullOrWhiteSpace(redisCs))
+ }
+ 
+ // ==========================================
+-// 7. CORS Configuration (Environment-specific)
++// 7. Network edge: CORS, reverse proxy, HTTPS
+ // ==========================================
+-// Resolved eagerly so a missing value fails at startup, not on the first request.
+-var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+-    ?? builder.Configuration["VALOIR_ALLOWED_ORIGINS"]?
+-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+-    ?? Array.Empty<string>();
+-
+-if (!builder.Environment.IsDevelopment() && allowedOrigins.Length == 0
+-    && !migrateOnly && !builder.Environment.IsEnvironment("Testing"))
++// Every value below is read once here, so a bad setting stops the app at startup, not on a request.
++var isDevelopment = builder.Environment.IsDevelopment();
++var isTesting = builder.Environment.IsEnvironment("Testing");
++
++static string[] SplitList(string? value) =>
++    value?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? Array.Empty<string>();
++
++// --- CORS ---
++var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
++var allowedOrigins = (configuredOrigins.Length > 0
++        ? configuredOrigins
++        : SplitList(builder.Configuration["VALOIR_ALLOWED_ORIGINS"]))
++    .Select(o => o.TrimEnd('/'))
++    .Distinct(StringComparer.OrdinalIgnoreCase)
++    .ToArray();
++
++foreach (var origin in allowedOrigins)
++{
++    if (origin.Contains('*') || !Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.PathAndQuery != "/")
++        throw new InvalidOperationException(
++            $"CRITICAL SECURITY CONFIGURATION: '{origin}' is not a valid CORS origin. " +
++            "Use scheme://host[:port] with no path and no wildcard, e.g. https://valoir.example.com.");
++}
++
++if (!isDevelopment && !isTesting && !migrateOnly && allowedOrigins.Length == 0)
+ {
+     throw new InvalidOperationException(
+         "CRITICAL SECURITY CONFIGURATION: No CORS origins configured. " +
+@@ -239,26 +269,79 @@ builder.Services.AddCors(options =>
+ {
+     options.AddDefaultPolicy(policy =>
+     {
+-        if (builder.Environment.IsDevelopment())
++        if (isDevelopment)
+         {
+-            // Any localhost port (Vite 5173, preview 4173, ...) during local development only.
++            // Configured origins plus any localhost port (Vite 5173, preview 4173, ...) during local development only.
+             policy.SetIsOriginAllowed(origin =>
+-                Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+-                && uri.Host is "localhost" or "127.0.0.1")
+-            .AllowAnyHeader()
+-            .AllowAnyMethod()
+-            .AllowCredentials();
++                allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase)
++                || (Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Host is "localhost" or "127.0.0.1"));
+         }
+         else
+         {
+-            policy.WithOrigins(allowedOrigins)
+-                .AllowAnyHeader()
+-                .AllowAnyMethod()
+-                .AllowCredentials();
++            policy.WithOrigins(allowedOrigins);
+         }
++
++        policy.AllowAnyHeader().AllowAnyMethod().AllowCredentials();
+     });
+ });
+ 
++// --- Reverse proxy (X-Forwarded-For / X-Forwarded-Proto) ---
++// Only proxies listed here may set the client IP and scheme. Without this step every request
++// behind a proxy looked like it came from the proxy (one shared rate limit, wrong audit IPs).
++var knownProxies = SplitList(builder.Configuration["VALOIR_KNOWN_PROXIES"]);
++var knownNetworks = SplitList(builder.Configuration["VALOIR_KNOWN_NETWORKS"]);
++var trustAllProxies = builder.Configuration.GetValue<bool>("VALOIR_TRUST_ALL_PROXIES");
++
++builder.Services.Configure<ForwardedHeadersOptions>(options =>
++{
++    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
++    options.ForwardLimit = 1;
++
++    if (trustAllProxies)
++    {
++        // For hosts whose load balancer IPs are not fixed (Render, Railway, Fly, Azure App Service).
++        // Safe only when the container cannot be reached except through that load balancer.
++        options.KnownNetworks.Clear();
++        options.KnownProxies.Clear();
++        return;
++    }
++
++    foreach (var proxy in knownProxies)
++    {
++        if (!IPAddress.TryParse(proxy, out var ip))
++            throw new InvalidOperationException($"VALOIR_KNOWN_PROXIES: '{proxy}' is not an IP address.");
++        options.KnownProxies.Add(ip);
++    }
++
++    foreach (var network in knownNetworks)
++    {
++        var parts = network.Split('/');
++        if (parts.Length != 2 || !IPAddress.TryParse(parts[0], out var prefix) || !int.TryParse(parts[1], out var length))
++            throw new InvalidOperationException($"VALOIR_KNOWN_NETWORKS: '{network}' is not CIDR, e.g. 10.0.0.0/8.");
++        options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(prefix, length));
++    }
++});
++
++// --- HTTPS ---
++// On by default outside Development. Turn it off only where TLS does not exist at all,
++// such as the local docker compose stack on http://localhost (VALOIR_HTTPS_REDIRECT=false).
++var httpsRedirect = !isDevelopment && !isTesting
++    && builder.Configuration.GetValue("VALOIR_HTTPS_REDIRECT", true);
++
++if (httpsRedirect)
++{
++    builder.Services.AddHttpsRedirection(o =>
++    {
++        o.RedirectStatusCode = StatusCodes.Status308PermanentRedirect;
++        o.HttpsPort = builder.Configuration.GetValue("VALOIR_HTTPS_PORT", 443);
++    });
++    builder.Services.AddHsts(o =>
++    {
++        o.MaxAge = TimeSpan.FromDays(180);
++        o.IncludeSubDomains = false;
++    });
++}
++
+ var app = builder.Build();
+ 
+ // ==========================================
+@@ -303,7 +386,12 @@ using (var scope = app.Services.CreateScope())
+ // ==========================================
+ // 8c. Seeders Execution
+ // ==========================================
+-await SuperAdminSeeder.SeedAsync(app.Services);
++// The SuperAdmin account is created by the migration job in deployed environments, so the web
++// container never needs the SuperAdmin password. Development and tests still seed it here.
++if (isDevOrTesting)
++    await SuperAdminSeeder.SeedAsync(app.Services);
++else
++    await SuperAdminSeeder.SeedRolesAsync(app.Services);
+ 
+ // Demo data seeder is strictly disabled in production
+ if (app.Environment.IsDevelopment())
+@@ -320,6 +408,17 @@ if (app.Environment.IsDevelopment())
+ // ==========================================
+ // 9. Middleware Pipeline
+ // ==========================================
++// Order matters: the real client IP and scheme must be known before anything reads them.
++app.UseForwardedHeaders();
++app.UseExceptionHandler();
++
++if (httpsRedirect)
++{
++    app.UseHsts();
++    // Container health probes call plain http inside the network; never redirect them.
++    app.UseWhen(http => !http.Request.Path.StartsWithSegments("/health"), b => b.UseHttpsRedirection());
++}
++
+ if (app.Environment.IsDevelopment())
+ {
+     app.UseSwagger();
+@@ -331,7 +430,9 @@ app.UseRateLimiter();
+ app.UseAuthentication();
+ app.UseAuthorization();
+ app.MapControllers();
+-app.MapHub<MarketplaceHub>("/hubs/marketplace");
++// A hub connection outlives the request that opened it; close it when its access token expires
++// so a suspended user or a revoked role does not keep receiving events.
++app.MapHub<MarketplaceHub>("/hubs/marketplace", o => o.CloseOnAuthenticationExpiration = true);
+ app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
+ app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
+ 
+diff --git a/tests/Valoir.IntegrationTests/Inventory/InventoryReservationServiceTests.cs b/tests/Valoir.IntegrationTests/Inventory/InventoryReservationServiceTests.cs
+index 5871443..3209c47 100644
+--- a/tests/Valoir.IntegrationTests/Inventory/InventoryReservationServiceTests.cs
++++ b/tests/Valoir.IntegrationTests/Inventory/InventoryReservationServiceTests.cs
+@@ -249,4 +249,39 @@ public class InventoryReservationServiceTests
+ 
+         await act.Should().ThrowAsync<DomainException>().WithMessage("*Insufficient stock*");
+     }
++
++    [Fact]
++    public async Task OrderWithTwoHoldsOnTheSameVariant_ConfirmsBoth()
++    {
++        if (!_fx.IsReady) return;
++        await using var db = await _fx.CreateMigratedContextAsync();
++        var variantId = await InventoryTestData.SeedVariantAsync(db, stock: 10);
++        var orderId = await InventoryTestData.SeedOrderAsync(db);
++        var service = new RedisInventoryReservationService(db);
++        await service.ReserveAsync(variantId, orderId, 2, TimeSpan.FromMinutes(10));
++        await service.ReserveAsync(variantId, orderId, 3, TimeSpan.FromMinutes(10));
++
++        await using var webhook = _fx.CreateContext();
++        var result = await new RedisInventoryReservationService(webhook).ConfirmByOrderAsync(orderId);
++
++        result.Confirmed.Should().Be(2);
++        (await InventoryTestData.ReadVariantAsync(webhook, variantId)).Should().Be((5, 0));
++    }
++
++    [Fact]
++    public async Task OrderWithTwoHoldsOnTheSameVariant_ReleasesBoth()
++    {
++        if (!_fx.IsReady) return;
++        await using var db = await _fx.CreateMigratedContextAsync();
++        var variantId = await InventoryTestData.SeedVariantAsync(db, stock: 10);
++        var orderId = await InventoryTestData.SeedOrderAsync(db);
++        var service = new RedisInventoryReservationService(db);
++        await service.ReserveAsync(variantId, orderId, 2, TimeSpan.FromMinutes(10));
++        await service.ReserveAsync(variantId, orderId, 3, TimeSpan.FromMinutes(10));
++
++        await using var other = _fx.CreateContext();
++        await new RedisInventoryReservationService(other).ReleaseByOrderAsync(orderId);
++
++        (await InventoryTestData.ReadVariantAsync(other, variantId)).Should().Be((10, 0));
++    }
+ }
+diff --git a/tests/Valoir.IntegrationTests/Security/ApiActors.cs b/tests/Valoir.IntegrationTests/Security/ApiActors.cs
+new file mode 100644
+index 0000000..03d8e89
+--- /dev/null
++++ b/tests/Valoir.IntegrationTests/Security/ApiActors.cs
+@@ -0,0 +1,91 @@
++using System.Net.Http.Headers;
++using Microsoft.AspNetCore.Identity;
++using Microsoft.Extensions.DependencyInjection;
++using Valoir.Application.Common.Interfaces;
++using Valoir.Domain.Entities;
++using Valoir.Domain.Enums;
++using Valoir.Infrastructure.Identity;
++using Valoir.Infrastructure.Persistence;
++
++namespace Valoir.IntegrationTests.Security;
++
++/// <summary>
++/// Creates users straight in the database and signs their access tokens with the app's own
++/// token service, so authorization tests do not spend the per-IP login rate limit.
++/// </summary>
++internal sealed record Actor(Guid UserId, string Email, string AccessToken, Guid? BoutiqueId = null)
++{
++    public HttpClient Client(CustomWebApplicationFactory factory)
++    {
++        var client = factory.CreateClient();
++        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", AccessToken);
++        return client;
++    }
++}
++
++internal static class ApiActors
++{
++    public static async Task<Actor> CreateAsync(CustomWebApplicationFactory factory, params string[] roles)
++    {
++        using var scope = factory.Services.CreateScope();
++        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
++        var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
++        var db = scope.ServiceProvider.GetRequiredService<ValoirDbContext>();
++
++        var email = $"{string.Join("-", roles).ToLowerInvariant()}_{Guid.NewGuid():N}@test.local";
++        var user = new ApplicationUser
++        {
++            Id = Guid.NewGuid(),
++            UserName = email,
++            Email = email,
++            EmailConfirmed = true,
++            FullName = "Test " + string.Join(" ", roles),
++            AccountStatus = UserAccountStatus.Active,
++            CreatedAt = DateTime.UtcNow
++        };
++        var created = await users.CreateAsync(user, "Str0ng!Passw0rd");
++        if (!created.Succeeded) throw new InvalidOperationException(string.Join(", ", created.Errors.Select(e => e.Description)));
++        await users.AddToRolesAsync(user, roles);
++
++        Guid? boutiqueId = null;
++        if (roles.Contains(SuperAdminSeeder.VendorRole))
++        {
++            var suffix = Guid.NewGuid().ToString("N")[..12];
++            var boutique = Boutique.Create(user.Id, "Store " + suffix, "store-" + suffix);
++            boutique.Approve(Guid.NewGuid());
++            db.Boutiques.Add(boutique);
++            await db.SaveChangesAsync();
++            boutiqueId = boutique.Id;
++        }
++
++        var (access, _) = tokens.CreateAccessToken(user.Id, email, roles, boutiqueId);
++        return new Actor(user.Id, email, access, boutiqueId);
++    }
++
++    /// <summary>A paid order from <paramref name="buyerId"/> with one vendor order for <paramref name="boutiqueId"/>.</summary>
++    public static async Task<(Guid OrderId, Guid VendorOrderId)> SeedPaidOrderAsync(
++        CustomWebApplicationFactory factory, Guid buyerId, Guid boutiqueId)
++    {
++        using var scope = factory.Services.CreateScope();
++        var db = scope.ServiceProvider.GetRequiredService<ValoirDbContext>();
++
++        var order = Order.Create(buyerId, 0m, TimeSpan.FromMinutes(10));
++        db.Orders.Add(order);
++        var vendorOrder = VendorOrder.Create(order.Id, boutiqueId, 0.1m, 0m);
++        vendorOrder.MarkPaid();
++        db.VendorOrders.Add(vendorOrder);
++        await db.SaveChangesAsync();
++        return (order.Id, vendorOrder.Id);
++    }
++
++    public static async Task<Guid> SeedAddressAsync(CustomWebApplicationFactory factory, Guid userId)
++    {
++        using var scope = factory.Services.CreateScope();
++        var db = scope.ServiceProvider.GetRequiredService<ValoirDbContext>();
++        var address = ShippingAddress.Create(userId, "Owner", "+971500000000", "1 Main St", "Dubai", "00000", "AE",
++            null, null, "Home", true);
++        db.ShippingAddresses.Add(address);
++        await db.SaveChangesAsync();
++        return address.Id;
++    }
++}
+diff --git a/tests/Valoir.IntegrationTests/Security/AuthorizationApiTests.cs b/tests/Valoir.IntegrationTests/Security/AuthorizationApiTests.cs
+new file mode 100644
+index 0000000..ee958c9
+--- /dev/null
++++ b/tests/Valoir.IntegrationTests/Security/AuthorizationApiTests.cs
+@@ -0,0 +1,207 @@
++using System.Net;
++using System.Net.Http.Json;
++using System.Text.Json;
++using FluentAssertions;
++using Valoir.Application.Auth.DTOs;
++using Valoir.Infrastructure.Identity;
++using Xunit;
++
++namespace Valoir.IntegrationTests.Security;
++
++/// <summary>Ownership and role checks through the real HTTP pipeline (in-memory database).</summary>
++public class AuthorizationApiTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
++{
++    private readonly CustomWebApplicationFactory _factory;
++    public AuthorizationApiTests(CustomWebApplicationFactory factory) => _factory = factory;
++
++    public Task InitializeAsync() => _factory.InitializeAsync();
++    public Task DisposeAsync() => Task.CompletedTask;
++
++    private Task<Actor> Create(params string[] roles) => ApiActors.CreateAsync(_factory, roles);
++
++    // ── Seller: VendorOrder ownership ─────────────────────────────────
++
++    [Fact]
++    public async Task Seller_CannotSeeOrChange_AnotherSellersOrder()
++    {
++        var owner = await Create(SuperAdminSeeder.VendorRole);
++        var other = await Create(SuperAdminSeeder.VendorRole);
++        var buyer = await Create(SuperAdminSeeder.BuyerRole);
++        var (_, vendorOrderId) = await ApiActors.SeedPaidOrderAsync(_factory, buyer.UserId, owner.BoutiqueId!.Value);
++
++        var intruder = other.Client(_factory);
++        (await intruder.GetAsync($"/api/v1/seller/orders/{vendorOrderId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
++        (await intruder.PostAsync($"/api/v1/seller/orders/{vendorOrderId}/process", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
++        (await intruder.PostAsJsonAsync($"/api/v1/seller/orders/{vendorOrderId}/ship",
++            new { trackingNumber = "TRK-1", carrier = "DHL" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
++
++        var list = await intruder.GetFromJsonAsync<JsonElement>("/api/v1/seller/orders");
++        list.GetProperty("totalCount").GetInt32().Should().Be(0);
++
++        // The owner still can.
++        var ownerClient = owner.Client(_factory);
++        (await ownerClient.GetAsync($"/api/v1/seller/orders/{vendorOrderId}")).StatusCode.Should().Be(HttpStatusCode.OK);
++        (await ownerClient.PostAsync($"/api/v1/seller/orders/{vendorOrderId}/process", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
++    }
++
++    [Theory]
++    [InlineData("Admin")]
++    [InlineData("Buyer")]
++    public async Task NonVendors_CannotUseSellerEndpoints(string role)
++    {
++        var actor = await Create(role);
++        var res = await actor.Client(_factory).GetAsync("/api/v1/seller/orders");
++        res.StatusCode.Should().Be(HttpStatusCode.Forbidden);
++    }
++
++    // ── Buyer: order and address ownership ────────────────────────────
++
++    [Fact]
++    public async Task Buyer_CannotSeeAnotherBuyersOrder()
++    {
++        var vendor = await Create(SuperAdminSeeder.VendorRole);
++        var owner = await Create(SuperAdminSeeder.BuyerRole);
++        var other = await Create(SuperAdminSeeder.BuyerRole);
++        var (orderId, _) = await ApiActors.SeedPaidOrderAsync(_factory, owner.UserId, vendor.BoutiqueId!.Value);
++
++        (await other.Client(_factory).GetAsync($"/api/v1/buyer/orders/{orderId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
++        (await owner.Client(_factory).GetAsync($"/api/v1/buyer/orders/{orderId}")).StatusCode.Should().Be(HttpStatusCode.OK);
++    }
++
++    [Fact]
++    public async Task Buyer_CannotChangeAnotherBuyersAddress()
++    {
++        var owner = await Create(SuperAdminSeeder.BuyerRole);
++        var other = await Create(SuperAdminSeeder.BuyerRole);
++        var addressId = await ApiActors.SeedAddressAsync(_factory, owner.UserId);
++        var intruder = other.Client(_factory);
++
++        var body = new
++        {
++            fullName = "Intruder", phone = "+971500000001", line1 = "Elsewhere", city = "Dubai",
++            postalCode = "00000", countryCode = "AE", label = "Home", isDefault = true
++        };
++        (await intruder.PutAsJsonAsync($"/api/v1/buyer/addresses/{addressId}", body)).StatusCode.Should().Be(HttpStatusCode.NotFound);
++        (await intruder.DeleteAsync($"/api/v1/buyer/addresses/{addressId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
++        (await intruder.PostAsync($"/api/v1/buyer/addresses/{addressId}/default", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
++
++        var mine = await owner.Client(_factory).GetFromJsonAsync<JsonElement>("/api/v1/buyer/addresses");
++        mine.GetArrayLength().Should().Be(1);
++        mine[0].GetProperty("fullName").GetString().Should().Be("Owner");
++    }
++
++    [Fact]
++    public async Task Buyer_CannotUseAdminEndpoints()
++    {
++        var buyer = await Create(SuperAdminSeeder.BuyerRole);
++        (await buyer.Client(_factory).GetAsync("/api/v1/admin/metrics")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
++    }
++
++    [Fact]
++    public async Task Admin_CannotOverrideCommission_SuperAdminCan()
++    {
++        var vendor = await Create(SuperAdminSeeder.VendorRole);
++        var admin = await Create(SuperAdminSeeder.AdminRole);
++        var superAdmin = await Create(SuperAdminSeeder.SuperAdminRole, SuperAdminSeeder.AdminRole);
++        var url = $"/api/v1/admin/boutiques/{vendor.BoutiqueId}/commission";
++
++        (await admin.Client(_factory).PatchAsJsonAsync(url, new { newRate = 0.2m })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
++        (await superAdmin.Client(_factory).PatchAsJsonAsync(url, new { newRate = 0.2m })).StatusCode.Should().Be(HttpStatusCode.NoContent);
++    }
++
++    // ── Admin and SuperAdmin over user accounts ───────────────────────
++
++    [Fact]
++    public async Task Admin_CannotSuspendAnotherAdmin_ButSuperAdminCan()
++    {
++        var admin = await Create(SuperAdminSeeder.AdminRole);
++        var target = await Create(SuperAdminSeeder.AdminRole);
++        var superAdmin = await Create(SuperAdminSeeder.SuperAdminRole, SuperAdminSeeder.AdminRole);
++        var body = new { reason = "Policy review" };
++
++        (await admin.Client(_factory).PostAsJsonAsync($"/api/v1/admin/users/{target.UserId}/suspend", body))
++            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
++        (await superAdmin.Client(_factory).PostAsJsonAsync($"/api/v1/admin/users/{target.UserId}/suspend", body))
++            .StatusCode.Should().Be(HttpStatusCode.NoContent);
++        (await admin.Client(_factory).PostAsync($"/api/v1/admin/users/{target.UserId}/reactivate", null))
++            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
++    }
++
++    [Fact]
++    public async Task NobodySuspendsThemselves_OrASuperAdmin()
++    {
++        var admin = await Create(SuperAdminSeeder.AdminRole);
++        var superAdmin = await Create(SuperAdminSeeder.SuperAdminRole, SuperAdminSeeder.AdminRole);
++        var otherSuperAdmin = await Create(SuperAdminSeeder.SuperAdminRole, SuperAdminSeeder.AdminRole);
++        var body = new { reason = "Testing limits" };
++
++        (await admin.Client(_factory).PostAsJsonAsync($"/api/v1/admin/users/{admin.UserId}/suspend", body))
++            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
++        (await superAdmin.Client(_factory).PostAsJsonAsync($"/api/v1/admin/users/{otherSuperAdmin.UserId}/suspend", body))
++            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
++        (await admin.Client(_factory).PostAsJsonAsync($"/api/v1/admin/users/{superAdmin.UserId}/suspend", body))
++            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
++    }
++
++    [Fact]
++    public async Task Suspension_EndsTheUsersSessions()
++    {
++        var anonymous = _factory.CreateClient();
++        var email = $"suspend_{Guid.NewGuid():N}@test.local";
++        var registered = await anonymous.PostAsJsonAsync("/api/v1/auth/register-buyer",
++            new RegisterBuyerRequest(email, "Str0ng!Passw0rd", "Soon Suspended", true, true));
++        var session = (await registered.Content.ReadFromJsonAsync<AuthResponse>())!;
++
++        var admin = await Create(SuperAdminSeeder.AdminRole);
++        (await admin.Client(_factory).PostAsJsonAsync($"/api/v1/admin/users/{session.UserId}/suspend", new { reason = "Fraud check" }))
++            .StatusCode.Should().Be(HttpStatusCode.NoContent);
++
++        var refresh = await anonymous.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(session.RefreshToken));
++        refresh.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++    }
++
++    [Fact]
++    public async Task UnknownRefreshToken_Is401_NotAServerError()
++    {
++        var res = await _factory.CreateClient().PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest("not-a-real-token"));
++        res.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
++        var problem = await res.Content.ReadFromJsonAsync<JsonElement>();
++        problem.GetProperty("detail").GetString().Should().Contain("sign in again");
++    }
++
++    // ── Validation and error shape ────────────────────────────────────
++
++    [Fact]
++    public async Task InvalidRegistration_Is400_WithFieldMessages()
++    {
++        var res = await _factory.CreateClient().PostAsJsonAsync("/api/v1/auth/register-buyer",
++            new RegisterBuyerRequest("not-an-email", "short", "", true, true));
++
++        res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
++        var problem = await res.Content.ReadFromJsonAsync<JsonElement>();
++        var errors = problem.GetProperty("errors");
++        errors.TryGetProperty("Email", out _).Should().BeTrue();
++        errors.TryGetProperty("Password", out _).Should().BeTrue();
++        errors.TryGetProperty("FullName", out _).Should().BeTrue();
++    }
++
++    [Fact]
++    public async Task EmptyCheckout_Is400_BeforeTouchingStockOrPayments()
++    {
++        var buyer = await Create(SuperAdminSeeder.BuyerRole);
++        var res = await buyer.Client(_factory).PostAsJsonAsync("/api/v1/buyer/orders",
++            new { shippingAddressId = (Guid?)null, lines = Array.Empty<object>(), shippingAmount = 0m });
++
++        res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
++    }
++
++    [Fact]
++    public async Task OverQuantityCheckoutLine_Is400()
++    {
++        var buyer = await Create(SuperAdminSeeder.BuyerRole);
++        var res = await buyer.Client(_factory).PostAsJsonAsync("/api/v1/buyer/orders",
++            new { lines = new[] { new { variantId = Guid.NewGuid(), quantity = 500 } }, shippingAmount = 0m });
++
++        res.StatusCode.Should().Be(HttpStatusCode.BadRequest);
++    }
++}
+diff --git a/tests/Valoir.IntegrationTests/Security/MarketplaceHubAuthorizationTests.cs b/tests/Valoir.IntegrationTests/Security/MarketplaceHubAuthorizationTests.cs
+new file mode 100644
+index 0000000..bca8a6b
+--- /dev/null
++++ b/tests/Valoir.IntegrationTests/Security/MarketplaceHubAuthorizationTests.cs
+@@ -0,0 +1,121 @@
++using FluentAssertions;
++using Microsoft.AspNetCore.Http.Connections;
++using Microsoft.AspNetCore.Identity;
++using Microsoft.AspNetCore.SignalR;
++using Microsoft.AspNetCore.SignalR.Client;
++using Microsoft.Extensions.DependencyInjection;
++using Valoir.Domain.Enums;
++using Valoir.Infrastructure.Identity;
++using Valoir.WebApi.Hubs;
++using Xunit;
++
++namespace Valoir.IntegrationTests.Security;
++
++/// <summary>Who ends up in which SignalR group, decided by the server from the database.</summary>
++public class MarketplaceHubAuthorizationTests : IClassFixture<CustomWebApplicationFactory>, IAsyncLifetime
++{
++    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(3);
++    private readonly CustomWebApplicationFactory _factory;
++    public MarketplaceHubAuthorizationTests(CustomWebApplicationFactory factory) => _factory = factory;
++
++    public Task InitializeAsync() => _factory.InitializeAsync();
++    public Task DisposeAsync() => Task.CompletedTask;
++
++    private HubConnection Connect(Actor actor) =>
++        new HubConnectionBuilder()
++            .WithUrl(new Uri(_factory.Server.BaseAddress, "hubs/marketplace"), o =>
++            {
++                o.Transports = HttpTransportType.LongPolling;
++                o.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
++                o.AccessTokenProvider = () => Task.FromResult<string?>(actor.AccessToken);
++            })
++            .Build();
++
++    private IHubContext<MarketplaceHub> Hub => _factory.Services.GetRequiredService<IHubContext<MarketplaceHub>>();
++
++    [Fact]
++    public async Task Vendor_ReceivesOnlyTheirOwnBoutiquesOrders()
++    {
++        var vendorA = await ApiActors.CreateAsync(_factory, SuperAdminSeeder.VendorRole);
++        var vendorB = await ApiActors.CreateAsync(_factory, SuperAdminSeeder.VendorRole);
++
++        await using var connection = Connect(vendorA);
++        var received = new List<string>();
++        connection.On<string>("ReceiveNewOrderNotification", payload => { lock (received) received.Add(payload); });
++        await connection.StartAsync();
++
++        // Groups are joined in OnConnectedAsync, which may finish just after StartAsync returns,
++        // so keep sending until the vendor's own notification arrives.
++        await SendUntil(
++            async () =>
++            {
++                await MarketplaceHubNotifications.NotifyVendorNewOrder(Hub, vendorB.BoutiqueId!.Value, "order-for-B");
++                await MarketplaceHubNotifications.NotifyVendorNewOrder(Hub, vendorA.BoutiqueId!.Value, "order-for-A");
++            },
++            () => { lock (received) return received.Contains("order-for-A"); });
++
++        lock (received) received.Should().OnlyContain(p => p == "order-for-A");
++    }
++
++    [Fact]
++    public async Task OnlyAdmins_ReceiveAdminNotifications()
++    {
++        var admin = await ApiActors.CreateAsync(_factory, SuperAdminSeeder.AdminRole);
++        var buyer = await ApiActors.CreateAsync(_factory, SuperAdminSeeder.BuyerRole);
++
++        await using var adminConnection = Connect(admin);
++        await using var buyerConnection = Connect(buyer);
++        var adminGot = 0;
++        var buyerGot = 0;
++        adminConnection.On<string>("ReceiveRefundNotification", _ => Interlocked.Increment(ref adminGot));
++        buyerConnection.On<string>("ReceiveRefundNotification", _ => Interlocked.Increment(ref buyerGot));
++        await adminConnection.StartAsync();
++        await buyerConnection.StartAsync();
++
++        await SendUntil(
++            () => MarketplaceHubNotifications.NotifyAdminsRefund(Hub, "refund"),
++            () => Volatile.Read(ref adminGot) > 0);
++        await Task.Delay(300);
++        Volatile.Read(ref buyerGot).Should().Be(0);
++    }
++
++    [Fact]
++    public async Task SuspendedAccount_IsDisconnected_EvenWithAValidToken()
++    {
++        var vendor = await ApiActors.CreateAsync(_factory, SuperAdminSeeder.VendorRole);
++        using (var scope = _factory.Services.CreateScope())
++        {
++            var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
++            var user = await users.FindByIdAsync(vendor.UserId.ToString());
++            user!.AccountStatus = UserAccountStatus.Suspended;
++            await users.UpdateAsync(user);
++        }
++
++        await using var connection = Connect(vendor);
++        var closed = new TaskCompletionSource();
++        connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
++
++        try
++        {
++            await connection.StartAsync();
++            (await Task.WhenAny(closed.Task, Task.Delay(Wait))).Should().Be(closed.Task, "the server aborts the connection");
++        }
++        catch (Exception)
++        {
++            // Refused during the handshake: also correct.
++        }
++
++        connection.State.Should().Be(HubConnectionState.Disconnected);
++    }
++
++    private static async Task SendUntil(Func<Task> send, Func<bool> arrived)
++    {
++        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
++        while (!arrived() && DateTime.UtcNow < deadline)
++        {
++            await send();
++            await Task.Delay(200);
++        }
++        arrived().Should().BeTrue("the expected message should arrive");
++    }
++}
+diff --git a/tests/Valoir.IntegrationTests/Security/RefreshTokenRotationTests.cs b/tests/Valoir.IntegrationTests/Security/RefreshTokenRotationTests.cs
+new file mode 100644
+index 0000000..5b3bb9a
+--- /dev/null
++++ b/tests/Valoir.IntegrationTests/Security/RefreshTokenRotationTests.cs
+@@ -0,0 +1,118 @@
++using FluentAssertions;
++using Microsoft.AspNetCore.Identity;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.DependencyInjection;
++using Valoir.Application.Auth.Commands;
++using Valoir.Application.Common.Interfaces;
++using Valoir.Domain.Entities;
++using Valoir.Domain.Enums;
++using Valoir.Infrastructure.Identity;
++using Valoir.Infrastructure.Persistence;
++using Valoir.Infrastructure.Services;
++using Valoir.IntegrationTests.Infrastructure;
++using Xunit;
++
++namespace Valoir.IntegrationTests.Security;
++
++/// <summary>Refresh token rotation under concurrency, on real PostgreSQL.</summary>
++[Collection("PostgresRedis")]
++public class RefreshTokenRotationTests
++{
++    private readonly PostgresRedisFixture _fx;
++    public RefreshTokenRotationTests(PostgresRedisFixture fx) => _fx = fx;
++
++    private ServiceProvider BuildServices()
++    {
++        var services = new ServiceCollection();
++        services.AddLogging();
++        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
++            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = new string('k', 48) })
++            .Build());
++        services.AddDbContext<ValoirDbContext>(o => o.UseNpgsql(_fx.PostgresConnectionString));
++        services.AddScoped<IValoirDbContext>(sp => sp.GetRequiredService<ValoirDbContext>());
++        services.AddIdentityCore<ApplicationUser>()
++            .AddRoles<IdentityRole<Guid>>()
++            .AddEntityFrameworkStores<ValoirDbContext>();
++        services.AddSingleton<ITokenService, JwtTokenService>();
++        services.AddScoped<RefreshTokenHandler>();
++        return services.BuildServiceProvider();
++    }
++
++    private static async Task<(Guid UserId, string RefreshToken)> SeedSessionAsync(IServiceProvider sp)
++    {
++        using var scope = sp.CreateScope();
++        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
++        var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
++        var db = scope.ServiceProvider.GetRequiredService<ValoirDbContext>();
++
++        var email = $"rotate_{Guid.NewGuid():N}@test.local";
++        var user = new ApplicationUser
++        {
++            Id = Guid.NewGuid(), UserName = email, Email = email, FullName = "Rotation",
++            AccountStatus = UserAccountStatus.Active, CreatedAt = DateTime.UtcNow
++        };
++        (await users.CreateAsync(user)).Succeeded.Should().BeTrue();
++
++        var plain = tokens.GenerateRefreshToken();
++        db.RefreshTokens.Add(RefreshToken.Create(user.Id, tokens.HashToken(plain), DateTime.UtcNow.AddDays(14), "test"));
++        await db.SaveChangesAsync();
++        return (user.Id, plain);
++    }
++
++    private static async Task<bool> TryRefreshAsync(IServiceProvider sp, string token)
++    {
++        using var scope = sp.CreateScope();
++        try
++        {
++            await scope.ServiceProvider.GetRequiredService<RefreshTokenHandler>()
++                .Handle(new RefreshTokenCommand(token, "test"), CancellationToken.None);
++            return true;
++        }
++        catch (UnauthorizedAccessException)
++        {
++            return false;
++        }
++    }
++
++    [Fact]
++    public async Task SameTokenPresentedConcurrently_RotatesAtMostOnce_AndEndsTheSessions()
++    {
++        if (!_fx.IsReady) return;
++        await using (await _fx.CreateMigratedContextAsync()) { }
++        await using var sp = BuildServices();
++        var (userId, token) = await SeedSessionAsync(sp);
++
++        var attempts = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(() => TryRefreshAsync(sp, token))));
++
++        attempts.Count(ok => ok).Should().BeLessThanOrEqualTo(1, "a refresh token can be exchanged only once");
++
++        await using var check = _fx.CreateContext();
++        var active = await check.RefreshTokens.AsNoTracking()
++            .CountAsync(t => t.UserId == userId && t.RevokedAt == null);
++        active.Should().Be(0, "a token used twice ends every session of its user");
++    }
++
++    [Fact]
++    public async Task SequentialRotation_Works_AndOldTokenIsDead()
++    {
++        if (!_fx.IsReady) return;
++        await using (await _fx.CreateMigratedContextAsync()) { }
++        await using var sp = BuildServices();
++        var (userId, token) = await SeedSessionAsync(sp);
++
++        string next;
++        using (var scope = sp.CreateScope())
++        {
++            var result = await scope.ServiceProvider.GetRequiredService<RefreshTokenHandler>()
++                .Handle(new RefreshTokenCommand(token, "test"), CancellationToken.None);
++            next = result.RefreshToken;
++        }
++
++        (await TryRefreshAsync(sp, token)).Should().BeFalse("the old token was rotated");
++        (await TryRefreshAsync(sp, next)).Should().BeFalse("reusing the old token revoked the new one too");
++
++        await using var check = _fx.CreateContext();
++        (await check.RefreshTokens.AsNoTracking().CountAsync(t => t.UserId == userId && t.RevokedAt == null)).Should().Be(0);
++    }
++}
+diff --git a/tests/Valoir.IntegrationTests/Security/SuperAdminSeederTests.cs b/tests/Valoir.IntegrationTests/Security/SuperAdminSeederTests.cs
+new file mode 100644
+index 0000000..d10059e
+--- /dev/null
++++ b/tests/Valoir.IntegrationTests/Security/SuperAdminSeederTests.cs
+@@ -0,0 +1,54 @@
++using System.Net;
++using System.Net.Http.Json;
++using FluentAssertions;
++using Microsoft.AspNetCore.Hosting;
++using Microsoft.AspNetCore.Identity;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.DependencyInjection;
++using Valoir.Application.Auth.DTOs;
++using Valoir.Infrastructure.Identity;
++using Xunit;
++
++namespace Valoir.IntegrationTests.Security;
++
++/// <summary>Factory whose SuperAdmin email is configured but whose password is not (yet).</summary>
++public sealed class UnseededSuperAdminFactory : CustomWebApplicationFactory
++{
++    public const string SuperAdminEmail = "owner@valoir.test";
++
++    protected override void ConfigureWebHost(IWebHostBuilder builder)
++    {
++        base.ConfigureWebHost(builder);
++        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
++        {
++            ["SuperAdmin:Email"] = SuperAdminEmail,
++            ["SuperAdmin:Password"] = ""
++        }));
++    }
++}
++
++public class SuperAdminSeederTests : IClassFixture<UnseededSuperAdminFactory>, IAsyncLifetime
++{
++    private readonly UnseededSuperAdminFactory _factory;
++    public SuperAdminSeederTests(UnseededSuperAdminFactory factory) => _factory = factory;
++
++    public Task InitializeAsync() => _factory.InitializeAsync();
++    public Task DisposeAsync() => Task.CompletedTask;
++
++    [Fact]
++    public async Task Seeder_NeverPromotes_AnAccountRegisteredWithTheSuperAdminEmail()
++    {
++        // A stranger registers the configured email before the real SuperAdmin is seeded.
++        var res = await _factory.CreateClient().PostAsJsonAsync("/api/v1/auth/register-buyer",
++            new RegisterBuyerRequest(UnseededSuperAdminFactory.SuperAdminEmail, "Str0ng!Passw0rd", "Stranger", true, true));
++        res.StatusCode.Should().Be(HttpStatusCode.Created);
++
++        var outcome = await SuperAdminSeeder.SeedAsync(_factory.Services);
++
++        outcome.Should().Be(SeedOutcome.RefusedExistingAccount);
++        using var scope = _factory.Services.CreateScope();
++        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
++        var stranger = await users.FindByEmailAsync(UnseededSuperAdminFactory.SuperAdminEmail);
++        (await users.GetRolesAsync(stranger!)).Should().BeEquivalentTo(new[] { SuperAdminSeeder.BuyerRole });
++    }
++}
+-- 
+2.54.0
+

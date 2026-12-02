@@ -44,13 +44,16 @@ public record CreateOrderResult(
 
 public class CreateOrderCommandValidator : AbstractValidator<CreateOrderCommand>
 {
+    public const int MaxQuantityPerVariant = 20;
+
     public CreateOrderCommandValidator()
     {
-        RuleFor(x => x.Lines).NotEmpty();
+        RuleFor(x => x.Lines).NotEmpty()
+            .Must(l => l is null || l.Count <= 50).WithMessage("A cart can hold at most 50 lines.");
         RuleForEach(x => x.Lines).ChildRules(l =>
         {
             l.RuleFor(x => x.VariantId).NotEmpty();
-            l.RuleFor(x => x.Quantity).GreaterThan(0).LessThanOrEqualTo(20);
+            l.RuleFor(x => x.Quantity).GreaterThan(0).LessThanOrEqualTo(MaxQuantityPerVariant);
         });
         RuleFor(x => x.ShippingAmount).GreaterThanOrEqualTo(0);
     }

@@ -16,9 +16,8 @@ public class AuthController : ControllerBase
 
     public AuthController(ISender mediator) => _mediator = mediator;
 
-    private string? ClientIp =>
-        HttpContext.Connection.RemoteIpAddress?.ToString()
-        ?? Request.Headers["X-Forwarded-For"].FirstOrDefault();
+    // Real client IP once UseForwardedHeaders has run; never the raw X-Forwarded-For header.
+    private string? ClientIp => HttpContext.Connection.RemoteIpAddress?.ToString();
 
     [HttpPost("register-buyer")]
     [AllowAnonymous]
