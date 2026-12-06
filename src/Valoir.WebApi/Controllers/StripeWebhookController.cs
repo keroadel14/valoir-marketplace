@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
+using Valoir.Application.Common;
 using Valoir.Application.Common.Interfaces;
 using Valoir.Domain.Entities;
 using Valoir.Domain.Enums;
@@ -205,28 +206,48 @@ public class StripeWebhookController : ControllerBase
 
         if (order.Status == OrderStatus.Cancelled)
         {
-            // Money arrived for an order whose stock was already given back. Retrying cannot
-            // fix that, so the event is recorded and the order is flagged for a refund.
-            _logger.LogError(
-                "PAYMENT FOR CANCELLED ORDER: order {OrderNumber} ({OrderId}), PaymentIntent {PiId}. " +
-                "Stock was released; refund or fulfil manually.",
+            // Money arrived for an order whose stock was already given back (typically the hold
+            // expired while the buyer was still on the payment page). The goods cannot be
+            // promised any more, so the whole payment goes back to the buyer via the outbox.
+            _logger.LogWarning(
+                "LATE PAYMENT FOR CANCELLED ORDER: order {OrderNumber} ({OrderId}), PaymentIntent {PiId}. " +
+                "Stock was released; a full refund is queued.",
                 order.OrderNumber, order.Id, piId);
+            await QueueFullRefundAsync(order, piId, ct);
             return;
         }
 
         if (order.Status != OrderStatus.PendingPayment)
             return; // already paid / further along: nothing to do
 
+        // 0. If any hold of this order was already released, the stock may be sold to someone
+        //    else. Do not mark the order paid and never pay sellers: cancel it, free whatever
+        //    is still held, and refund the buyer in full.
+        var hasReleasedHold = await _db.InventoryReservations.AsNoTracking()
+            .AnyAsync(r => r.OrderId == order.Id && r.IsReleased, ct);
+        if (hasReleasedHold)
+        {
+            _logger.LogError(
+                "PAYMENT WITH RELEASED STOCK: order {OrderNumber} ({OrderId}), PaymentIntent {PiId}. " +
+                "Order cancelled, no seller payout created, full refund queued.",
+                order.OrderNumber, order.Id, piId);
+            order.MarkFailedOrCancelled();
+            await _inventory.ReleaseByOrderAsync(order.Id, ct);
+            await QueueFullRefundAsync(order, piId, ct);
+            return;
+        }
+
         // 1. Inventory first: turn every hold into a sale. Holds are confirmed, never released,
         //    on this path; releasing them first would hand the sold stock back to the shelf.
         var inventory = await _inventory.ConfirmByOrderAsync(order.Id, ct);
         if (inventory.HasReleasedHolds)
         {
-            _logger.LogError(
-                "PAID ORDER WITH RELEASED HOLDS: order {OrderNumber} ({OrderId}) has {Count} hold(s) that were " +
-                "released before payment: {ReservationIds}. Check stock before fulfilment.",
-                order.OrderNumber, order.Id, inventory.ReleasedReservationIds.Count,
-                string.Join(", ", inventory.ReleasedReservationIds));
+            // A hold was released between the check above and the confirmation. Throwing rolls
+            // back this whole event (including the confirmations just made); Stripe retries it
+            // and step 0 then takes the refund path.
+            throw new InvalidOperationException(
+                $"Order {order.OrderNumber}: hold(s) released while confirming payment " +
+                $"({string.Join(", ", inventory.ReleasedReservationIds)}); the event will be retried.");
         }
 
         // 2. Then the order.
@@ -243,7 +264,7 @@ public class StripeWebhookController : ControllerBase
             if (amountCents <= 0) continue;
             var key = $"xfer-{vo.Id:N}-{amountCents}";
             var payloadJson = JsonSerializer.Serialize(new StripeTransferPayload(
-                boutique.StripeAccountId, amountCents, "usd", order.OrderNumber, key, vo.Id));
+                boutique.StripeAccountId, amountCents, PlatformCurrency.Code, order.OrderNumber, key, vo.Id));
             _db.OutboxMessages.Add(OutboxMessage.Create(OutboxTypes.StripeTransfer, payloadJson, key));
 
             _db.VendorLedgerEntries.Add(VendorLedgerEntry.Create(
@@ -254,6 +275,21 @@ public class StripeWebhookController : ControllerBase
                 notes: "Platform commission", idempotencyKey: $"ledger-comm-{vo.Id:N}"));
         }
         // SaveChanges + commit happen in ProcessEventAsync.
+    }
+
+    /// <summary>
+    /// Queues one full refund for the order. The idempotency key is per order, so a second
+    /// event for the same PaymentIntent (different Stripe event id) cannot refund twice.
+    /// </summary>
+    private async Task QueueFullRefundAsync(Order order, string piId, CancellationToken ct)
+    {
+        var key = $"refund-full-{order.Id:N}";
+        var queued = await _db.OutboxMessages.AsNoTracking().AnyAsync(m => m.IdempotencyKey == key, ct)
+            || _db.ChangeTracker.Entries<OutboxMessage>().Any(e => e.Entity.IdempotencyKey == key);
+        if (queued) return;
+
+        var payload = JsonSerializer.Serialize(new StripeRefundPayload(piId, null, "requested_by_customer", key));
+        _db.OutboxMessages.Add(OutboxMessage.Create(OutboxTypes.StripeRefund, payload, key));
     }
 
     private async Task OnPaymentFailedAsync(object payload, CancellationToken ct)

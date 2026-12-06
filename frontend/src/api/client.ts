@@ -30,7 +30,7 @@ function refreshAccessToken(refreshToken: string): Promise<string> {
         refreshing = null
       })
   }
-  return refreshing
+  return refreshing!
 }
 
 api.interceptors.response.use(

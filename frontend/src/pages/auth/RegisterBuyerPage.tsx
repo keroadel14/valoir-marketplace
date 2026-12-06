@@ -74,7 +74,7 @@ export function RegisterBuyerPage() {
   }
 
   return (
-    <div className="container-lux flex min-h-[80vh] items-center justify-center py-12 sm:py-16">
+    <div className="container-lux auth-page flex min-h-[80vh] items-center justify-center py-12 sm:py-16">
       <div className="w-full max-w-md">
         
         {/* Editorial Heading */}
@@ -117,7 +117,7 @@ export function RegisterBuyerPage() {
             <div className="relative">
               <User className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--muted)]" />
               <Input
-                placeholder="Lord / Lady / Full Name"
+                placeholder={lang === 'ar' ? 'الاسم بالكامل' : 'Full Name'}
                 className="ps-9"
                 required
                 value={form.fullName}
@@ -173,7 +173,7 @@ export function RegisterBuyerPage() {
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 className="absolute end-3 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--text)] transition-colors p-1"
-                aria-label="Toggle password visibility"
+                aria-label={lang === 'ar' ? 'إظهار أو إخفاء كلمة المرور' : 'Toggle password visibility'}
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>

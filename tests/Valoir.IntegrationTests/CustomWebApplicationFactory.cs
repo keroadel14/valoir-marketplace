@@ -43,7 +43,9 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
                 sp.GetRequiredService<ValoirDbContext>());
 
             // Disable hosted outbox during tests to avoid background noise
-            var hosted = services.Where(d => d.ImplementationType == typeof(OutboxProcessor)).ToList();
+            var hosted = services.Where(d =>
+                d.ImplementationType == typeof(OutboxProcessor) ||
+                d.ImplementationType == typeof(ExpiredOrderReaper)).ToList();
             foreach (var h in hosted) services.Remove(h);
         });
     }

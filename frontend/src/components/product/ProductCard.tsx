@@ -1,34 +1,24 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Heart, ShoppingBag, Check } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { Heart, ShoppingBag } from 'lucide-react'
 import type { ProductListItem } from '@/types'
 import { useWishlist } from '@/stores/wishlist'
-import { useCart } from '@/stores/cart'
 import { clsx } from 'clsx'
 import { getProductDisplay } from '@/utils/productImages'
 
 export function ProductCard({ product }: { product: ProductListItem }) {
   const { toggle, has } = useWishlist()
-  const { add } = useCart()
-  const [added, setAdded] = useState(false)
+  const navigate = useNavigate()
 
   const saved = has(product.id)
   const display = getProductDisplay(product)
   const title = display.title || product.title
   const brand = display.brand || product.brand
 
+  // Product lists don't include a variant id, and checkout needs one — so open the piece page to choose/add.
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    add({
-      productId: product.id,
-      title,
-      price: product.basePrice,
-      quantity: 1,
-      imageUrl: display.imageUrl,
-    })
-    setAdded(true)
-    setTimeout(() => setAdded(false), 1800)
+    navigate(`/product/${product.slug}`)
   }
 
   const handleWishlist = (e: React.MouseEvent) => {
@@ -98,25 +88,11 @@ export function ProductCard({ product }: { product: ProductListItem }) {
           <button
             type="button"
             onClick={handleQuickAdd}
-            className={clsx(
-              'inline-flex items-center gap-1.5 border px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.2em] transition-all duration-300',
-              added
-                ? 'border-emerald-500 bg-emerald-950/80 text-emerald-300'
-                : 'border-[#D4AF37]/40 bg-transparent text-[#E5C158] hover:border-[#D4AF37] hover:bg-[#D4AF37]/15 hover:text-white',
-            )}
-            title="Quick add to cart"
+            className="inline-flex items-center gap-1.5 border border-[#D4AF37]/40 bg-transparent px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.2em] text-[#E5C158] transition-all duration-300 hover:border-[#D4AF37] hover:bg-[#D4AF37]/15 hover:text-white"
+            title="View piece"
           >
-            {added ? (
-              <>
-                <Check className="h-3 w-3" />
-                <span>ADDED</span>
-              </>
-            ) : (
-              <>
-                <ShoppingBag className="h-3 w-3" />
-                <span>SHOP</span>
-              </>
-            )}
+            <ShoppingBag className="h-3 w-3" />
+            <span>SHOP</span>
           </button>
         </div>
       </div>

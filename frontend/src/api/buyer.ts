@@ -29,6 +29,54 @@ export interface CreateOrderResult {
   expiresAt?: string
 }
 
+export interface BuyerOrderListItem {
+  id: string
+  orderNumber: string
+  totalAmount: number
+  status: string
+  createdAt: string
+  paidAt?: string | null
+}
+
+export interface BuyerOrdersResult {
+  items: BuyerOrderListItem[]
+  page: number
+  pageSize: number
+  totalCount: number
+}
+
+export interface BuyerOrderItem {
+  id: string
+  variantId: string
+  quantity: number
+  unitPrice: number
+  productTitle: string
+  sku?: string | null
+}
+
+export interface BuyerVendorOrder {
+  id: string
+  boutiqueId: string
+  subtotal: number
+  status: string
+  trackingNumber?: string | null
+  carrier?: string | null
+  items: BuyerOrderItem[]
+}
+
+export interface BuyerOrderDetail {
+  id: string
+  orderNumber: string
+  totalAmount: number
+  shippingAmount: number
+  status: string
+  paymentIntentId?: string | null
+  createdAt: string
+  paidAt?: string | null
+  expiresAt?: string | null
+  vendorOrders: BuyerVendorOrder[]
+}
+
 export const buyerApi = {
   listAddresses: () => api.get<Address[]>('/buyer/addresses').then((r) => r.data),
   createAddress: (body: Omit<Address, 'id'>) =>
@@ -36,8 +84,8 @@ export const buyerApi = {
   deleteAddress: (id: string) => api.delete(`/buyer/addresses/${id}`),
   setDefaultAddress: (id: string) => api.post(`/buyer/addresses/${id}/default`),
   listOrders: (params?: { status?: string; page?: number }) =>
-    api.get('/buyer/orders', { params }).then((r) => r.data),
-  getOrder: (id: string) => api.get(`/buyer/orders/${id}`).then((r) => r.data),
+    api.get<BuyerOrdersResult>('/buyer/orders', { params }).then((r) => r.data),
+  getOrder: (id: string) => api.get<BuyerOrderDetail>(`/buyer/orders/${id}`).then((r) => r.data),
   createOrder: (body: CreateOrderPayload) =>
     api.post<CreateOrderResult>('/buyer/orders', body).then((r) => r.data),
 }

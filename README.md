@@ -58,10 +58,68 @@ The backend strictly follows **Clean Architecture** principles and the **CQRS** 
 ---
 
 ### Step 1: Database Setup
-You can spin up PostgreSQL using Docker:
+Local development (`appsettings.Development.json`) expects database `valoir`, user `valoir`, password `valoir`:
 ```bash
 docker run --name valoir-postgres \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=postgres \
-  -e POSTGRES_DB=valoir_db \
+  -e POSTGRES_USER=valoir \
+  -e POSTGRES_PASSWORD=valoir \
+  -e POSTGRES_DB=valoir \
   -p 5432:5432 -d postgres:16
+```
+Redis is optional locally: without `ConnectionStrings:Redis` inventory reservations fall back to PostgreSQL row locks.
+
+### Step 2: Migrate, then run the API
+The API never migrates on startup, so apply migrations first (this also creates roles and the Super Admin):
+```bash
+dotnet restore Valoir.sln
+dotnet run --project src/Valoir.WebApi -- --migrate
+dotnet run --project src/Valoir.WebApi --launch-profile http   # http://localhost:5240, Swagger at /swagger
+```
+In **Development**, demo data (sellers, buyers, 120 products, sample orders) is seeded automatically. See [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) for accounts and a walkthrough.
+
+### Step 3: Run the frontend
+```bash
+cd frontend
+echo "VITE_API_PROXY_TARGET=http://localhost:5240" > .env.local   # point the dev proxy at the API
+npm ci
+npm run dev        # http://localhost:5173
+```
+
+### Everything in Docker instead
+```bash
+cp .env.example .env     # fill in POSTGRES_PASSWORD, JWT_KEY, VALOIR_ALLOWED_ORIGINS
+docker compose up -d --build   # postgres + redis + migrate job + API on http://localhost:5000
+```
+Demo data is **not** seeded in this mode (it only runs when `ASPNETCORE_ENVIRONMENT=Development`).
+
+---
+
+## ✅ Quality Checks
+
+| Check | Command |
+|-------|---------|
+| Backend build | `dotnet build Valoir.sln -c Release` |
+| Backend unit tests | `dotnet test tests/Valoir.UnitTests` |
+| Backend integration tests (needs Docker, uses Testcontainers) | `dotnet test tests/Valoir.IntegrationTests` |
+| Frontend typecheck | `cd frontend && npm run typecheck` |
+| Frontend tests (Vitest) | `cd frontend && npm test` |
+| Frontend production build | `cd frontend && npm run build` |
+
+The same steps run in CI (`.github/workflows/ci.yml`).
+
+---
+
+## 📚 Documentation
+
+| Doc | What's in it |
+|-----|--------------|
+| [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) | Demo accounts, seeded data, and a step-by-step presentation script |
+| [`docs/API_OVERVIEW.md`](docs/API_OVERVIEW.md) | Endpoint list and key response shapes |
+| [`docs/FRONTEND_BACKEND_GAPS.md`](docs/FRONTEND_BACKEND_GAPS.md) | What the UI uses from the API today, and what is still missing |
+| [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) | Current verification status and known limitations |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Production deployment notes |
+
+## ⚠️ Known Limitations
+- **Payments are mock/test only.** Checkout creates the order and a PaymentIntent, but the frontend has no card-entry step yet; orders move to *Paid* when the Stripe webhook fires (or use the seeded demo orders).
+- The seller profile page is read-only (no profile-update endpoint yet).
+- Seller product list does not return SKU/stock (not in the list DTO yet).

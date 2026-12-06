@@ -1,3 +1,4 @@
+import { DemoDataBanner } from '@/components/ui/DemoDataBanner'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
@@ -100,6 +101,7 @@ export function ShopPage() {
 
   return (
     <div className="bg-[#0B0C0E] text-white min-h-screen">
+      {data?.source === 'demo' && <DemoDataBanner />}
       {/* Editorial Luxury Header - Gold & Elegance */}
       <section className="relative border-b border-[#D4AF37]/25 bg-gradient-to-b from-[#141519] to-[#0B0C0E] py-14 md:py-20">
         <div className="container-lux text-center max-w-4xl">

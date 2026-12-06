@@ -17,13 +17,25 @@ import { CheckoutPage } from '@/pages/buyer/CheckoutPage'
 import { WishlistPage } from '@/pages/buyer/WishlistPage'
 import { AccountOverview } from '@/pages/buyer/AccountPage'
 import { OrdersPage } from '@/pages/buyer/OrdersPage'
+import { OrderDetailPage } from '@/pages/buyer/OrderDetailPage'
+import { AddressesPage } from '@/pages/buyer/AddressesPage'
+import { BuyerReturnsPage } from '@/pages/buyer/ReturnsPage'
 import { 
   SellerOverview, 
   SellerProducts, 
   SellerOrders, 
   SellerStore 
 } from '@/pages/seller/SellerPages'
-import { AdminOverviewPage, AdminBoutiquesPage, AdminProductsPage, AdminPlaceholder } from '@/pages/admin/AdminDashboard'
+import {
+  AdminOverviewPage,
+  AdminBoutiquesPage,
+  AdminProductsPage,
+  AdminOrdersPage,
+  AdminUsersPage,
+  AdminDisputesPage,
+  AdminAuditPage,
+  AdminPlaceholder,
+} from '@/pages/admin/AdminDashboard'
 import { PrivacyPage, TermsPage, ShippingPage, ReturnsPage, AboutPage, FaqPage, ContactPage } from '@/pages/legal/LegalPages'
 
 const qc = new QueryClient({
@@ -38,6 +50,7 @@ function BuyerShell() {
       links={[
         { to: '/account', label: t.buyer.overview },
         { to: '/account/orders', label: t.buyer.orders },
+        { to: '/account/addresses', label: t.buyer.addresses },
         { to: '/wishlist', label: t.buyer.wishlist },
         { to: '/account/returns', label: t.buyer.returns },
       ]}
@@ -49,7 +62,7 @@ function SellerShell() {
   const { t } = useI18n()
   return (
     <DashboardLayout
-      title="Seller Atelier"
+      title={t.seller.workspace}
       links={[
         { to: '/seller', label: t.seller.overview },
         { to: '/seller/products', label: t.seller.products },
@@ -112,7 +125,9 @@ export default function App() {
                   <Route path="account" element={<BuyerShell />}>
                     <Route index element={<AccountOverview />} />
                     <Route path="orders" element={<OrdersPage />} />
-                    <Route path="returns" element={<AdminPlaceholder title="Returns & Refunds" />} />
+                    <Route path="orders/:id" element={<OrderDetailPage />} />
+                    <Route path="addresses" element={<AddressesPage />} />
+                    <Route path="returns" element={<BuyerReturnsPage />} />
                   </Route>
                 </Route>
 
@@ -132,10 +147,10 @@ export default function App() {
                     <Route index element={<AdminOverviewPage />} />
                     <Route path="boutiques" element={<AdminBoutiquesPage />} />
                     <Route path="products" element={<AdminProductsPage />} />
-                    <Route path="orders" element={<AdminPlaceholder title="Orders Management" />} />
-                    <Route path="users" element={<AdminPlaceholder title="Platform Users" />} />
-                    <Route path="disputes" element={<AdminPlaceholder title="Disputes & Arbitration" />} />
-                    <Route path="audit" element={<AdminPlaceholder title="Platform Audit Trail" />} />
+                    <Route path="orders" element={<AdminOrdersPage />} />
+                    <Route path="users" element={<AdminUsersPage />} />
+                    <Route path="disputes" element={<AdminDisputesPage />} />
+                    <Route path="audit" element={<AdminAuditPage />} />
                   </Route>
                 </Route>
 

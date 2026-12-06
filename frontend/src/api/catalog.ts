@@ -3,6 +3,7 @@
  * Demo fixtures are only used when the API is unreachable (dev offline).
  * Empty published catalog from API is treated as real empty (not replaced by demo).
  */
+import type { ProductVariant } from '@/utils/variants'
 import { api } from './client'
 import type { ProductFilters, ProductListItem, PagedResult } from '@/types'
 import axios from 'axios'
@@ -88,7 +89,7 @@ export const catalogApi = {
     }
   },
 
-  async getBySlug(slug: string): Promise<(ProductListItem & { description?: string; variantId?: string }) | null> {
+  async getBySlug(slug: string): Promise<(ProductListItem & { description?: string; variantId?: string; isDemo?: boolean; variants?: ProductVariant[] }) | null> {
     try {
       const { data } = await api.get<{
         id: string
@@ -100,7 +101,7 @@ export const catalogApi = {
         basePrice: number
         isFeatured: boolean
         createdAt: string
-        variants?: { id: string }[]
+        variants?: ProductVariant[]
       }>(`/catalog/products/${encodeURIComponent(slug)}`)
       return {
         id: data.id,
@@ -113,7 +114,8 @@ export const catalogApi = {
         createdAt: data.createdAt,
         brand: data.boutiqueName,
         description: data.description,
-        variantId: (data as { variants?: { id: string }[] }).variants?.[0]?.id,
+        variantId: data.variants?.[0]?.id,
+        variants: data.variants ?? [],
       }
     } catch {
       const all = filterDemo({ pageSize: 100 })
@@ -121,6 +123,7 @@ export const catalogApi = {
       if (!p) return null
       return {
         ...p,
+        isDemo: true,
         description:
           'An exclusive piece from our curated network of independent ateliers. Crafted with exceptional materials and finished by hand.',
       }

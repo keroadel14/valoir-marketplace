@@ -88,7 +88,7 @@ export const en = {
   seller: {
     overview: 'Overview', products: 'Products', inventory: 'Inventory',
     orders: 'Orders', analytics: 'Analytics', store: 'Store profile',
-    settings: 'Settings', verification: 'Verification',
+    settings: 'Settings', verification: 'Verification', workspace: 'Seller Atelier',
   },
   admin: {
     overview: 'Platform overview', boutiques: 'Boutiques', products: 'Products',
@@ -101,11 +101,38 @@ export const en = {
     returns: 'Returns & Refunds', cookies: 'Cookie Policy', about: 'About VALOIR',
     contact: 'Contact', faq: 'FAQ', draft: 'Draft pending legal review',
   },
+  directory: {
+    curated: 'Curated independent maisons',
+    sellersIntro: 'Discover independent artisans, master jewelers, and atelier houses defining modern craft. Each boutique is vetted for exceptional provenance and craftsmanship.',
+    sellerSearch: 'Search by maison name, craft, or city...',
+    all: 'All', fashion: 'Fashion', jewelry: 'Jewelry', home: 'Home', accessories: 'Accessories',
+    noBoutiques: 'No boutiques found', adjustSearch: 'Try adjusting your search query or switching categories.',
+    resetFilters: 'Reset filters', piecesAvailable: 'pieces available', exploreAtelier: 'Explore Atelier',
+    artisanTitle: 'Are you an independent maison or artisan?',
+    artisanText: 'Apply to join our vetted global collective. Enjoy low platform commissions, escrow-backed international payouts, and a dedicated clientele.',
+    openBoutique: 'Open a Boutique on VALOIR',
+    categoriesIntro: 'Browse through carefully curated disciplines of modern luxury and heritage craft.',
+    categoryFashion: 'Fashion & Haute Couture', categoryFashionText: 'Structured wool overcoats, archival silks, and hand-draped eveningwear from Parisian and Milanese ateliers.',
+    categoryJewelry: 'Fine Jewelry & Watches', categoryJewelryText: 'Natural emeralds, south-sea pearls, 18k recycled gold, and limited-run complications by independent horologists.',
+    categoryHome: 'Artisanal Home & Objects', categoryHomeText: 'Hand-thrown stoneware, architectural vases, and bronze decor created with intentional restraint.',
+    categoryAccessories: 'Leatherware & Accessories', categoryAccessoriesText: 'Vegetable-tanned Tuscan travel luggage, hand-stitched card cases, and silk scarves printed by heritage houses.',
+    brandsIntro: 'The accredited independent labels and design studios collaborating with VALOIR.',
+    brandMaisonCraft: 'Haute Couture Silks & Structured Tailoring', brandNoorCraft: 'High Jewelry & Ethically Sourced Gemstones',
+    brandHarmoniaCraft: 'Minimalist Stoneware & Architectural Ceramics', brandCuirCraft: 'Hand-Stitched Tuscan Leather Goods',
+    viewCollection: 'View Collection', items: 'items',
+    notFoundTitle: 'Piece Not Found',
+    notFoundText: 'The luxury piece, atelier, or editorial record you requested cannot be located or has moved to an archival collection.',
+    returnHome: 'Return to Home', exploreCatalog: 'Explore the Catalog',
+  },
+  buyerPages: {
+    noOrders: 'No orders yet.', browseCollection: 'Browse the collection', details: 'Details',
+    checkoutNotice: 'Final totals, taxes, and payment are confirmed by the backend at checkout.',
+  },
   common: {
     loading: 'Loading…', error: 'Something went wrong', retry: 'Retry',
     save: 'Save', cancel: 'Cancel', confirm: 'Confirm', search: 'Search',
     language: 'Language', theme: 'Theme', light: 'Light', dark: 'Dark',
-    back: 'Back', viewAll: 'View all', close: 'Close',
+    back: 'Back', viewAll: 'View all', close: 'Close', accountRole: 'Account role', manage: 'Manage this section',
   },
 } as const
 

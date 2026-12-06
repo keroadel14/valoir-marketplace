@@ -1,3 +1,4 @@
+import { DemoDataBanner } from '@/components/ui/DemoDataBanner'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useI18n } from '@/i18n'
@@ -20,8 +21,11 @@ export function HomePage() {
     queryFn: () => catalogApi.list({ sort: 'newest', pageSize: 8 }),
   })
 
+  const isDemo = data?.source === 'demo' || newest?.source === 'demo'
+
   return (
     <div className="space-y-0">
+      {isDemo && <DemoDataBanner />}
       {/* Vespera Style Editorial Hero Section */}
       <section className="relative overflow-hidden border-b border-[var(--border)] bg-[var(--bg)]">
         <div className="container-lux grid min-h-[82vh] items-center gap-12 py-16 lg:grid-cols-12 lg:py-24">

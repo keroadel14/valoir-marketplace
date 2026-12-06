@@ -12,68 +12,68 @@ function Shell({ title, children }: { title: string; children: React.ReactNode }
 }
 
 export function PrivacyPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <Shell title={t.legal.privacy}>
-      <p>VALOIR processes account, order, and technical data to operate the marketplace. Payments are processed by Stripe; card data is not stored by VALOIR.</p>
-      <p>[PLACEHOLDER: legal entity name, jurisdiction, DPO contact]</p>
-      <p>Users may request access or deletion subject to applicable law. This draft requires legal review before production use.</p>
+      <p>{lang === 'ar' ? 'تعالج فالوار بيانات الحسابات والطلبات والبيانات التقنية لتشغيل السوق. تتم معالجة المدفوعات عبر Stripe، ولا تحتفظ فالوار ببيانات البطاقات.' : 'VALOIR processes account, order, and technical data to operate the marketplace. Payments are processed by Stripe; card data is not stored by VALOIR.'}</p>
+      <p>{lang === 'ar' ? '[عنصر مطلوب: الاسم القانوني للكيان والاختصاص القضائي وبيانات مسؤول حماية البيانات]' : '[PLACEHOLDER: legal entity name, jurisdiction, DPO contact]'}</p>
+      <p>{lang === 'ar' ? 'يجوز للمستخدمين طلب الوصول إلى بياناتهم أو حذفها وفقًا للقوانين المعمول بها. تتطلب هذه المسودة مراجعة قانونية قبل الاستخدام الفعلي.' : 'Users may request access or deletion subject to applicable law. This draft requires legal review before production use.'}</p>
     </Shell>
   )
 }
 
 export function TermsPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <Shell title={t.legal.terms}>
-      <p>By using VALOIR you agree to marketplace rules for buyers and sellers, including accurate listings, lawful goods, and non-circumvention of platform payments.</p>
-      <p>[PLACEHOLDER: governing law, dispute resolution]</p>
+      <p>{lang === 'ar' ? 'باستخدام فالوار، فإنك توافق على قواعد السوق للمشترين والبائعين، بما يشمل دقة بيانات المنتجات ومشروعية السلع وعدم تجاوز نظام الدفع الخاص بالمنصة.' : 'By using VALOIR you agree to marketplace rules for buyers and sellers, including accurate listings, lawful goods, and non-circumvention of platform payments.'}</p>
+      <p>{lang === 'ar' ? '[عنصر مطلوب: القانون الحاكم وآلية تسوية النزاعات]' : '[PLACEHOLDER: governing law, dispute resolution]'}</p>
     </Shell>
   )
 }
 
 export function ShippingPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <Shell title={t.legal.shipping}>
-      <p>Shipping is fulfilled by individual boutiques. Delivery times and carriers vary by seller and destination.</p>
+      <p>{lang === 'ar' ? 'تتولى البوتيكات تنفيذ عمليات الشحن. تختلف مواعيد التسليم وشركات الشحن حسب البائع والوجهة.' : 'Shipping is fulfilled by individual boutiques. Delivery times and carriers vary by seller and destination.'}</p>
     </Shell>
   )
 }
 
 export function ReturnsPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <Shell title={t.legal.returns}>
-      <p>Return windows and conditions are set per boutique within platform policy. Refunds are processed through the original payment method when approved.</p>
+      <p>{lang === 'ar' ? 'تحدد كل بوتيك فترة الإرجاع وشروطه ضمن سياسة المنصة. وعند الموافقة، تتم معالجة المبالغ المستردة عبر وسيلة الدفع الأصلية.' : 'Return windows and conditions are set per boutique within platform policy. Refunds are processed through the original payment method when approved.'}</p>
     </Shell>
   )
 }
 
 export function AboutPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <Shell title={t.legal.about}>
-      <p>VALOIR connects discerning buyers with independent luxury boutiques, designers, and jewelers worldwide.</p>
+      <p>{lang === 'ar' ? 'تربط فالوار المشترين الباحثين عن التميز بالبوتيكات الفاخرة المستقلة والمصممين وصنّاع المجوهرات حول العالم.' : 'VALOIR connects discerning buyers with independent luxury boutiques, designers, and jewelers worldwide.'}</p>
     </Shell>
   )
 }
 
 export function FaqPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <Shell title={t.legal.faq}>
-      <p><strong>How do I become a seller?</strong> Register via Sell on VALOIR. Your boutique starts as Pending until verified.</p>
-      <p><strong>Are reviews verified?</strong> Only eligible purchasers can submit product reviews when the review API is enabled.</p>
+      <p><strong>{lang === 'ar' ? 'كيف أصبح بائعًا؟' : 'How do I become a seller?'}</strong> {lang === 'ar' ? 'سجّل من خلال خيار البيع على فالوار. تبدأ حالة البوتيك قيد المراجعة حتى التحقق منه.' : 'Register via Sell on VALOIR. Your boutique starts as Pending until verified.'}</p>
+      <p><strong>{lang === 'ar' ? 'هل التقييمات موثقة؟' : 'Are reviews verified?'}</strong> {lang === 'ar' ? 'يمكن للمشترين المؤهلين فقط إرسال تقييمات المنتجات عند تفعيل واجهة التقييمات.' : 'Only eligible purchasers can submit product reviews when the review API is enabled.'}</p>
     </Shell>
   )
 }
 
 export function ContactPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   return (
     <Shell title={t.legal.contact}>
-      <p>[PLACEHOLDER: support email, response times]</p>
+      <p>{lang === 'ar' ? '[عنصر مطلوب: بريد الدعم الإلكتروني والمدة المتوقعة للرد]' : '[PLACEHOLDER: support email, response times]'}</p>
     </Shell>
   )
 }

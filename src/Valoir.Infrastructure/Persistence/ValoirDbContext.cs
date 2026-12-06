@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Valoir.Application.Common.Interfaces;
 using Valoir.Domain.Entities;
 using Valoir.Infrastructure.Identity;
@@ -28,6 +29,9 @@ public class ValoirDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
     public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
     public DbSet<SellerFollow> SellerFollows => Set<SellerFollow>();
     public DbSet<UserNotification> UserNotifications => Set<UserNotification>();
+
+    public async Task<IDbContextTransaction?> BeginTransactionIfSupportedAsync(CancellationToken cancellationToken = default)
+        => Database.IsRelational() ? await Database.BeginTransactionAsync(cancellationToken) : null;
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

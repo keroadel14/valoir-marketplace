@@ -1,37 +1,45 @@
 # Frontend ↔ Backend API Gaps
 
-## Integrated (real backend)
-| Method | Route | UI |
-|--------|-------|-----|
-| POST | /api/v1/auth/register-buyer | Register buyer |
-| POST | /api/v1/auth/register-vendor | Register seller |
-| POST | /api/v1/auth/login | Login |
-| POST | /api/v1/auth/refresh | Axios interceptor |
-| POST | /api/v1/auth/logout | Logout |
-| GET | /api/v1/admin/metrics | Admin overview |
-| GET/POST | /api/v1/admin/boutiques* | Admin boutiques |
-| GET/POST | /api/v1/admin/products* | Admin products |
+_Last reviewed against the code in this repository (frontend typecheck, tests and build pass)._
 
-## Demo / local only (not production data)
-- Public product list/detail when user is not admin → labeled demo fixtures in `catalogApi`
+## Integrated (real backend, no demo fallback)
 
-## Missing public APIs (block production catalog)
-- GET /api/v1/catalog/products (filters, pagination, sort)
-- GET /api/v1/catalog/products/{slug}
-- GET /api/v1/catalog/categories
-- GET /api/v1/catalog/brands
-- GET /api/v1/boutiques/{slug} (public store)
-- Cart/checkout PaymentIntent
-- Buyer orders, reviews eligibility
-- Seller product CRUD
-- Follow seller / notifications list
-- Wishlist server sync
+| Area | Endpoints | UI |
+|------|-----------|----|
+| Auth | `POST /auth/register-buyer`, `register-vendor`, `login`, `refresh`, `logout` | Register / Login / token refresh (Axios interceptor) |
+| Catalog | `GET /catalog/products`, `GET /catalog/products/{slug}` | Home, Shop, Product page |
+| Buyer addresses | `GET/POST/DELETE /buyer/addresses`, `POST /buyer/addresses/{id}/default` | **Account → Addresses**, Checkout address picker |
+| Buyer orders | `POST /buyer/orders`, `GET /buyer/orders`, `GET /buyer/orders/{id}` | Checkout, **My orders**, **Order details** |
+| Seller products | `GET/POST /seller/products` | Seller → Products (list + create, real errors shown) |
+| Seller orders | `GET /seller/orders`, `POST /seller/orders/{vendorOrderId}/process`, `/ship` | Seller → Orders |
+| Seller dashboard | derived from the two list endpoints above | Seller → Overview KPIs (gross volume, active pieces, orders to fulfill, fulfillment rate) |
+| Admin | `/admin/metrics`, `boutiques*`, `products*`, `orders`, `users`, `disputes`, `audit-log` | Admin overview, boutiques, products, orders, users, disputes, audit |
+
+## Behaviour that is intentionally NOT faked
+- Seller pages no longer fall back to invented products/orders when the API fails; they show the error with a Retry action.
+- Creating a product or shipping an order only shows success after the API confirms it.
+- The public catalog only falls back to labelled demo fixtures when the API is **unreachable / 5xx** (offline UI development). A reachable API with an empty catalog shows an empty catalog.
+
+## Gaps (backend work needed)
+
+| # | Gap | Impact | Suggested change |
+|---|-----|--------|------------------|
+| 1 | **No payment confirmation UI.** `POST /buyer/orders` returns `clientSecret`, but the frontend has no Stripe Elements step. Orders stay `PendingPayment` until the Stripe webhook runs. | The buyer → seller demo can't complete from the UI alone | Add `@stripe/stripe-js` + a payment step using `clientSecret` and a publishable key; for demos use the seeded `Paid` orders or `stripe trigger payment_intent.succeeded` |
+| 2 | `GET /seller/products` returns no SKU / stock / category | Seller table can't show stock | Add `Sku`, `StockQuantity` (sum of variants) to `SellerProductListItem` |
+| 3 | `GET /seller/orders` returns no buyer name / item count / carrier | Seller table shows order #, date, subtotal, status, tracking only | Add buyer display name, item count, carrier to `SellerOrderListItem` |
+| 4 | No seller stats endpoint | Dashboard KPIs are computed client-side from up to 500 orders and 1,000 products | Add `GET /seller/stats` (gross volume, commission, to-fulfill, rate) |
+| 5 | No boutique profile read/update endpoint | **Seller → Store** is read-only (shows account + boutique id/status from the login response) | `GET/PUT /seller/boutique` |
+| 6 | Product list responses carry no `variantId` | Product cards open the product page instead of quick-adding (the product page itself uses real variants: colour/size options, per-variant price and stock) | Include the default variant id in `PublicProductListItemDto` |
+| 7 | Catalog filters: categories, brands, rating | Shop filters for these are UI-only / fixture lists | Category/brand entities + query params |
+| 8 | Buyer returns/refunds, reviews UI, follow/notifications UI, wishlist server sync | Endpoints exist for some (see `API_OVERVIEW.md`) but no screens | Build screens; **Account → Returns** is still a placeholder |
+| 9 | Seller can't mark an order `Delivered` | `MarkDelivered` exists in the domain only | Add endpoint (or carrier webhook) |
+
+| 11 | **Disputes can't be resolved or opened via API.** `Dispute.ResolveApproved/ResolveRejected` exist in the domain but no command/endpoint calls them; buyers/sellers have no endpoint to open one | Admin → Disputes is read-only (labelled as such) | `POST /admin/disputes/{id}/resolve` (approve/reject + note) and `POST /buyer/disputes` |
+| 12 | **No returns/refund-request endpoint** | **Account → Returns** is an honest "not available yet" page | Return request entity + buyer/seller/admin endpoints, refund via Stripe |
+| 10 | **Wishlist is local only** (`stores/wishlist.ts`, localStorage); the backend has no wishlist endpoint | Lost on another device/browser | Add `GET/POST/DELETE /buyer/wishlist`, then sync on login |
+
+## Demo fallback
+When the catalog API is unreachable (network error / 5xx) the UI shows built-in sample products. A **"Demo data" banner** is now displayed on Home, Shop and Product pages in that case, so it can never be mistaken for production data. Demo items cannot be purchased.
 
 ## Authorization note
-Admin UI requires Admin/SuperAdmin JWT. Demo catalog is for UI development only.
-
-## Updated (session completion)
-- GET /api/v1/catalog/products — **IMPLEMENTED**
-- GET /api/v1/catalog/products/{slug} — **IMPLEMENTED**
-- GET /api/v1/catalog/boutiques/{slug} — **IMPLEMENTED**
-- GET/POST /api/v1/seller/products — **IMPLEMENTED**
+Admin UI requires an Admin/SuperAdmin JWT. Seller routes require the `Vendor` role (and an **Approved** boutique to publish products).

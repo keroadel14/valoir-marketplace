@@ -1,8 +1,31 @@
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { clsx } from 'clsx'
-import { ChevronRight, Store, ArrowLeft } from 'lucide-react'
+import { useI18n } from '@/i18n'
+import {
+  Activity, ArrowLeft, ArrowUpRight, BadgeCheck, ClipboardList, Compass,
+  Heart, LayoutDashboard, MapPin, Package, RotateCcw, ScrollText, ShieldCheck,
+  ShoppingBag, Store, Users, Wallet,
+} from 'lucide-react'
 
-// 1. DashboardLayout الأصلي (لحساب الأدمن والمشتري - نظيف تماماً وبألوانه الأصلية)
+const navIcons = [
+  LayoutDashboard, ShoppingBag, MapPin, Heart, RotateCcw, Package, ClipboardList,
+  Store, Users, ShieldCheck, Activity, ScrollText, Wallet, BadgeCheck,
+]
+
+function getNavIcon(to: string, index: number) {
+  if (to.includes('orders')) return ShoppingBag
+  if (to.includes('addresses')) return MapPin
+  if (to.includes('wishlist')) return Heart
+  if (to.includes('returns')) return RotateCcw
+  if (to.includes('products')) return Package
+  if (to.includes('boutiques') || to.includes('store')) return Store
+  if (to.includes('users')) return Users
+  if (to.includes('disputes')) return ShieldCheck
+  if (to.includes('audit')) return ScrollText
+  if (to.includes('overview') || to === '/account' || to === '/seller' || to === '/admin') return LayoutDashboard
+  return navIcons[index % navIcons.length]
+}
+
 export function DashboardLayout({
   title,
   links,
@@ -10,111 +33,72 @@ export function DashboardLayout({
   title: string
   links: { to: string; label: string }[]
 }) {
-  return (
-    <div className="container-lux py-10">
-      <h1 className="section-title mb-8">{title}</h1>
-      <div className="grid gap-8 lg:grid-cols-[220px_1fr]">
-        <nav className="flex flex-row gap-2 overflow-x-auto lg:flex-col lg:gap-1">
-          {links.map((l) => (
-            <NavLink
-              key={l.to}
-              to={l.to}
-              end={l.to.split('/').length <= 3}
-              className={({ isActive }) =>
-                clsx(
-                  'whitespace-nowrap rounded-sm px-3 py-2 text-sm transition',
-                  isActive ? 'bg-charcoal text-ivory dark:bg-champagne dark:text-charcoal' : 'hover:bg-black/5 dark:hover:bg-white/5',
-                )
-              }
-            >
-              {l.label}
-            </NavLink>
-          ))}
-          <Link to="/" className="px-3 py-2 text-sm text-[var(--muted)]">← Home</Link>
-        </nav>
-        <div className="min-w-0">
-          <Outlet />
-        </div>
-      </div>
-    </div>
-  )
-}
+  const { lang } = useI18n()
+  const isAr = lang === 'ar'
+  const isSeller = links.some((link) => link.to.startsWith('/seller'))
+  const eyebrow = isSeller ? 'VALOIR ATELIER' : title.toUpperCase()
 
-// 2. SellerLayout الخاص بالبائع فقط (فاخر وداكن بلمسات ذهبية)
-export function SellerLayout({
-  title,
-  links,
-}: {
-  title: string
-  links: { to: string; label: string }[]
-}) {
   return (
-    <div className="min-h-screen bg-[#070709] text-white">
-      <div className="border-b border-neutral-800/80 bg-[#0c0c10]/70 backdrop-blur-md sticky top-0 z-30">
-        <div className="container-lux mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="h-2 w-2 rounded-full bg-[#d4af37] shadow-[0_0_8px_#d4af37]" />
-            <h1 className="font-display text-lg sm:text-xl tracking-wide text-white">
-              {title}
-            </h1>
+    <section className="dashboard-shell" dir={isAr ? 'rtl' : 'ltr'}>
+      <div className="container-lux py-8 sm:py-10 lg:py-12">
+        <div className="dashboard-heading mb-7 sm:mb-9">
+          <div>
+            <p className="dashboard-eyebrow">{eyebrow}</p>
+            <h1 className="section-title mt-2">{title}</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--muted)]">
+              {isAr
+                ? (isSeller ? 'أدر متجرك ومنتجاتك وطلبات عملائك من مكان واحد.' : 'مساحتك الشخصية لمتابعة حسابك وطلباتك وتفاصيلك.')
+                : (isSeller ? 'Manage your boutique, products and customer orders in one place.' : 'Your personal space to keep everything organized and up to date.')}
+            </p>
           </div>
-          <Link
-            to="/"
-            className="flex items-center gap-1.5 text-xs text-neutral-400 hover:text-[#d4af37] transition duration-200"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Storefront</span>
+          <Link to="/shop" className="dashboard-store-link">
+            <Compass className="h-4 w-4" />
+            <span>{isAr ? 'استكشف المتجر' : 'Explore marketplace'}</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
           </Link>
         </div>
-      </div>
 
-      <div className="container-lux mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid gap-8 lg:grid-cols-[240px_1fr]">
-          <aside className="shrink-0">
-            <nav className="flex flex-row gap-2 overflow-x-auto pb-2 lg:pb-0 lg:flex-col lg:gap-1.5 p-1 rounded-2xl bg-[#0e0e13]/80 border border-neutral-800/80 backdrop-blur-sm">
-              <div className="hidden lg:block px-4 py-3 border-b border-neutral-800/60 mb-1">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400">
-                  Navigation
-                </p>
-              </div>
-              {links.map((l) => (
-                <NavLink
-                  key={l.to}
-                  to={l.to}
-                  end={l.to.split('/').length <= 3}
-                  className={({ isActive }) =>
-                    clsx(
-                      'flex items-center justify-between whitespace-nowrap rounded-xl px-4 py-2.5 text-xs tracking-wide transition-all duration-200',
-                      isActive
-                        ? 'bg-gradient-to-r from-[#d4af37]/20 to-transparent text-[#d4af37] border-l-2 border-[#d4af37] font-semibold shadow-sm'
-                        : 'text-neutral-400 hover:text-white hover:bg-neutral-800/40'
-                    )
-                  }
-                >
-                  <span>{l.label}</span>
-                  <ChevronRight className="hidden lg:block h-3.5 w-3.5 opacity-40" />
-                </NavLink>
-              ))}
-
-              <div className="hidden lg:block pt-4 mt-2 border-t border-neutral-800/60 px-3 pb-2">
-                <Link
-                  to="/shop"
-                  className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-neutral-400 hover:text-[#d4af37] hover:bg-neutral-800/30 transition duration-200"
-                >
-                  <Store className="h-3.5 w-3.5 text-[#d4af37]" />
-                  <span>Explore Catalogue</span>
-                </Link>
-              </div>
+        <div className="grid items-start gap-6 lg:grid-cols-[245px_minmax(0,1fr)] xl:gap-8">
+          <aside className="dashboard-sidebar">
+            <div className="dashboard-sidebar-label">{isAr ? 'مساحة العمل' : 'WORKSPACE'}</div>
+            <nav aria-label={isAr ? `التنقل في ${title}` : `${title} navigation`} className="dashboard-nav">
+              {links.map((link, index) => {
+                const Icon = getNavIcon(link.to, index)
+                return (
+                  <NavLink
+                    key={link.to}
+                    to={link.to}
+                    end={link.to.split('/').length <= 3}
+                    className={({ isActive }) => clsx('dashboard-nav-link', isActive && 'is-active')}
+                  >
+                    <Icon className="h-[17px] w-[17px] shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{link.label}</span>
+                    <ArrowLeft className="dashboard-nav-arrow h-3.5 w-3.5" />
+                  </NavLink>
+                )
+              })}
             </nav>
+            <div className="dashboard-sidebar-footer">
+              <div className="flex items-center gap-2 text-[var(--text)]">
+                <span className="dashboard-status-dot" />
+                <span className="text-xs font-semibold">{isAr ? 'عضو VALOIR' : 'VALOIR MEMBER'}</span>
+              </div>
+              <p className="mt-2 text-xs leading-5 text-[var(--muted)]">{isAr ? 'تجربة متكاملة، من اكتشاف المنتجات حتى استلامها.' : 'A considered experience, from discovery to delivery.'}</p>
+              <Link to="/" className="mt-4 inline-flex items-center gap-2 text-xs font-medium text-[var(--accent-strong)] hover:underline">
+                <ArrowLeft className="h-3.5 w-3.5" /> {isAr ? 'العودة للمتجر' : 'Back to storefront'}
+              </Link>
+            </div>
           </aside>
 
-          <main className="min-w-0">
-            <div className="rounded-2xl border border-neutral-800/80 bg-[#0a0a0e]/60 p-6 sm:p-8 backdrop-blur-sm shadow-xl">
-              <Outlet />
-            </div>
+          <main className="dashboard-content min-w-0" key={title} id="dashboard-main">
+            <Outlet />
           </main>
         </div>
       </div>
-    </div>
+    </section>
   )
+}
+
+export function SellerLayout({ title, links }: { title: string; links: { to: string; label: string }[] }) {
+  return <DashboardLayout title={title} links={links} />
 }

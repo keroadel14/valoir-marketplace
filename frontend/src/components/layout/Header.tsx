@@ -21,7 +21,7 @@ export function Header() {
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur-md">
       <div className="container-lux flex h-16 items-center justify-between gap-4">
-        <button type="button" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
+        <button type="button" className="lg:hidden" onClick={() => setOpen(true)} aria-label={lang === 'ar' ? 'فتح القائمة' : 'Open menu'} aria-expanded={open} aria-controls="mobile-navigation">
           <Menu className="h-5 w-5" />
         </button>
 
@@ -36,7 +36,7 @@ export function Header() {
           <NavLink to="/sellers" className={linkCls}>{t.nav.sellers}</NavLink>
         </nav>
 
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3">
           <form
             className="hidden items-center gap-2 md:flex"
             onSubmit={(e) => {
@@ -53,20 +53,20 @@ export function Header() {
             />
           </form>
 
-          <button type="button" className="btn-ghost p-2" onClick={toggle} aria-label="Theme">
+          <button type="button" className="btn-ghost p-2" onClick={toggle} aria-label={t.common.theme}>
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
           <button
             type="button"
-            className="btn-ghost hidden p-2 text-xs uppercase tracking-wider sm:inline"
+            className="btn-ghost p-2 text-xs uppercase tracking-wider"
             onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}
           >
             {lang === 'en' ? 'عربي' : 'EN'}
           </button>
-          <Link to="/wishlist" className="btn-ghost p-2" aria-label="Wishlist">
+          <Link to="/wishlist" className="btn-ghost p-2" aria-label={t.nav.wishlist}>
             <Heart className="h-4 w-4" />
           </Link>
-          <Link to="/cart" className="btn-ghost relative p-2" aria-label="Cart">
+          <Link to="/cart" className="btn-ghost relative p-2" aria-label={t.nav.cart}>
             <ShoppingBag className="h-4 w-4" />
             {count > 0 && (
               <span className="absolute -end-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-champagne text-[10px] text-charcoal">
@@ -97,22 +97,38 @@ export function Header() {
       {open && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} />
-          <div className="absolute inset-y-0 start-0 w-72 bg-[var(--surface)] p-6 shadow-elev">
+          <div id="mobile-navigation" role="dialog" aria-modal="true" aria-label={lang === 'ar' ? 'قائمة التنقل' : 'Main navigation'} className="absolute inset-y-0 start-0 w-72 max-w-[85vw] overflow-y-auto bg-[var(--surface)] p-6 shadow-elev">
             <div className="mb-8 flex justify-between">
               <span className="font-display text-xl tracking-widest">{t.brand}</span>
-              <button type="button" onClick={() => setOpen(false)}><X className="h-5 w-5" /></button>
+              <button type="button" onClick={() => setOpen(false)} aria-label={lang === 'ar' ? 'إغلاق القائمة' : 'Close menu'}><X className="h-5 w-5" /></button>
             </div>
             <nav className="flex flex-col gap-4 text-sm">
               <Link to="/shop" onClick={() => setOpen(false)}>{t.nav.shop}</Link>
               <Link to="/categories" onClick={() => setOpen(false)}>{t.nav.categories}</Link>
               <Link to="/brands" onClick={() => setOpen(false)}>{t.nav.brands}</Link>
               <Link to="/sellers" onClick={() => setOpen(false)}>{t.nav.sellers}</Link>
-              <Link to="/login" onClick={() => setOpen(false)}>{t.nav.login}</Link>
-              <Link to="/register" onClick={() => setOpen(false)}>{t.nav.register}</Link>
-              <Link to="/register/seller" onClick={() => setOpen(false)}>{t.nav.sellerLogin}</Link>
-              <button type="button" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}>
-                {lang === 'en' ? 'العربية' : 'English'}
-              </button>
+              {user ? (
+                <>
+                  {hasRole('Admin', 'SuperAdmin') && <Link to="/admin" onClick={() => setOpen(false)}>{t.nav.admin}</Link>}
+                  {hasRole('Vendor') && <Link to="/seller" onClick={() => setOpen(false)}>{t.nav.dashboard}</Link>}
+                  <Link to="/account" onClick={() => setOpen(false)}>{t.nav.account}</Link>
+                  <button type="button" className="text-start" onClick={() => { logout(); setOpen(false) }}>{t.nav.logout}</button>
+                </>
+              ) : (
+                <>
+                  <Link to="/login" onClick={() => setOpen(false)}>{t.nav.login}</Link>
+                  <Link to="/register" onClick={() => setOpen(false)}>{t.nav.register}</Link>
+                  <Link to="/register/seller" onClick={() => setOpen(false)}>{t.nav.sellerLogin}</Link>
+                </>
+              )}
+              <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-4">
+                <button type="button" className="text-sm" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}>
+                  {lang === 'en' ? 'العربية' : 'English'}
+                </button>
+                <button type="button" className="btn-ghost p-2" onClick={toggle} aria-label={t.common.theme}>
+                  {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                </button>
+              </div>
             </nav>
           </div>
         </div>

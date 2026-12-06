@@ -1,6 +1,8 @@
+import { DemoDataBanner } from '@/components/ui/DemoDataBanner'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { colorsOf, sizesOf, defaultVariant, findVariant, inStock, variantLabel } from '@/utils/variants'
 import {
   ArrowLeft,
   Check,
@@ -48,8 +50,8 @@ export function ProductPage() {
   const { slug = '' } = useParams()
   const { t, lang } = useI18n()
   const [qty, setQty] = useState(1)
-  const [selectedSize, setSelectedSize] = useState('M')
-  const [selectedColor, setSelectedColor] = useState('Anthracite')
+  const [pickedColor, setPickedColor] = useState<string | null>(null)
+  const [pickedSize, setPickedSize] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'desc' | 'materials' | 'details' | 'shipping' | null>('desc')
   const [copied, setCopied] = useState(false)
 
@@ -88,12 +90,21 @@ export function ProductPage() {
     description: data.description,
   })
 
-  const sizes = ['XS', 'S', 'M', 'L', 'XL']
-  const colors = [
-    { name: 'Anthracite', hex: '#26262a' },
-    { name: 'Warm Ivory', hex: '#e8e2d8' },
-    { name: 'Champagne', hex: '#c5a059' },
-  ]
+  // Options come from the product's real variants; the purchasable SKU is the exact colour+size match.
+  const variants = data.variants ?? []
+  const colors = colorsOf(variants)
+  const sizes = sizesOf(variants)
+  const fallback = defaultVariant(variants)
+  const selectedColor = pickedColor ?? fallback?.colorName ?? null
+  const sizeDefault = (defaultVariant(variants.filter((v) => (v.colorName ?? null) === selectedColor)) ?? fallback)?.size ?? null
+  const selectedSize = pickedSize ?? sizeDefault
+  const variant = variants.length ? findVariant(variants, selectedColor, selectedSize) : undefined
+  const unavailable = variants.length > 0 && (!variant || !inStock(variant))
+  const unitPrice = variant?.priceOverride ?? data.basePrice
+  const maxQty = variant ? Math.max(1, Math.min(10, variant.availableQuantity)) : 10
+  const colorAvailable = (c: string) => variants.some((v) => v.colorName === c && inStock(v))
+  const sizeAvailable = (sz: string) =>
+    variants.some((v) => v.size === sz && (v.colorName ?? null) === selectedColor && inStock(v))
 
   const handleShare = () => {
     if (navigator.clipboard) {
@@ -105,6 +116,7 @@ export function ProductPage() {
 
   return (
     <div className="min-h-screen bg-[#0a0a0c] text-neutral-100 py-8 lg:py-12">
+      {data.isDemo && <DemoDataBanner />}
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl">
         {/* Breadcrumb Navigation */}
         <div className="mb-8 flex items-center justify-between border-b border-neutral-900 pb-4 text-xs tracking-wider text-neutral-500 uppercase">
@@ -153,59 +165,73 @@ export function ProductPage() {
                 {display.title}
               </h1>
               <p className="mt-3 text-2xl font-light text-neutral-100 tracking-wide">
-                ${data.basePrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                ${unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}
               </p>
             </div>
 
             <div className="border-t border-neutral-800/80 pt-4">
-              {/* Color Selection */}
-              <div className="space-y-2">
-                <div className="flex justify-between text-xs tracking-wider uppercase">
-                  <span className="text-neutral-400">{lang === 'ar' ? 'اللون' : 'Color'}:</span>
-                  <span className="text-neutral-200 font-medium">{selectedColor}</span>
+              {/* Color Selection (real variants only) */}
+              {colors.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex justify-between text-xs tracking-wider uppercase">
+                    <span className="text-neutral-400">{lang === 'ar' ? 'اللون' : 'Color'}:</span>
+                    <span className="text-neutral-200 font-medium">{selectedColor}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {colors.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        disabled={!colorAvailable(c)}
+                        aria-pressed={selectedColor === c}
+                        onClick={() => {
+                          setPickedColor(c)
+                          setPickedSize(null)
+                          setQty(1)
+                        }}
+                        className={`px-3 py-1.5 text-xs tracking-wider rounded border transition disabled:opacity-40 disabled:line-through ${
+                          selectedColor === c
+                            ? 'border-[#d4af37] bg-[#d4af37]/10 text-[#d4af37] font-semibold'
+                            : 'border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:border-neutral-700'
+                        }`}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  {colors.map((c) => (
-                    <button
-                      key={c.name}
-                      type="button"
-                      onClick={() => setSelectedColor(c.name)}
-                      className={`h-7 w-7 rounded-full border transition flex items-center justify-center ${
-                        selectedColor === c.name ? 'border-[#d4af37] scale-110 shadow-lg' : 'border-neutral-700 opacity-70 hover:opacity-100'
-                      }`}
-                      style={{ backgroundColor: c.hex }}
-                      title={c.name}
-                      aria-label={c.name}
-                    />
-                  ))}
-                </div>
-              </div>
+              )}
 
-              {/* Size Selection */}
-              <div className="mt-6 space-y-2">
-                <div className="flex justify-between text-xs tracking-wider uppercase">
-                  <span className="text-neutral-400">{lang === 'ar' ? 'المقاس' : 'Size'}:</span>
-                  <span className="text-neutral-500 text-[11px] underline cursor-pointer hover:text-[#d4af37]">
-                    {lang === 'ar' ? 'دليل المقاسات' : 'Size Guide'}
-                  </span>
+              {/* Size Selection (real variants only) */}
+              {sizes.length > 0 && (
+                <div className="mt-6 space-y-2">
+                  <div className="flex justify-between text-xs tracking-wider uppercase">
+                    <span className="text-neutral-400">{lang === 'ar' ? 'المقاس' : 'Size'}:</span>
+                    <span className="text-neutral-200 font-medium">{selectedSize}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {sizes.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        disabled={!sizeAvailable(sz)}
+                        aria-pressed={selectedSize === sz}
+                        onClick={() => {
+                          setPickedSize(sz)
+                          setQty(1)
+                        }}
+                        className={`min-w-[3rem] px-3 py-2 text-xs tracking-widest uppercase transition rounded border disabled:opacity-40 disabled:line-through ${
+                          selectedSize === sz
+                            ? 'border-[#d4af37] bg-[#d4af37]/10 text-[#d4af37] font-semibold'
+                            : 'border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:border-neutral-700'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="grid grid-cols-5 gap-2">
-                  {sizes.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => setSelectedSize(s)}
-                      className={`py-2 text-xs tracking-widest uppercase transition rounded border ${
-                        selectedSize === s
-                          ? 'border-[#d4af37] bg-[#d4af37]/10 text-[#d4af37] font-semibold'
-                          : 'border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:border-neutral-700'
-                      }`}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              )}
 
               {/* Quantity & Actions */}
               <div className="mt-8 flex items-center gap-3">
@@ -221,7 +247,7 @@ export function ProductPage() {
                   <span className="w-8 text-center text-xs font-medium text-white">{qty}</span>
                   <button
                     type="button"
-                    onClick={() => setQty(Math.min(10, qty + 1))}
+                    onClick={() => setQty(Math.min(maxQty, qty + 1))}
                     className="p-1 text-neutral-400 hover:text-white transition"
                     aria-label="Increase quantity"
                   >
@@ -231,19 +257,20 @@ export function ProductPage() {
 
                 <button
                   type="button"
+                  disabled={unavailable}
                   onClick={() =>
                     add({
                       productId: data.id,
-                      title: display.title,
-                      price: data.basePrice,
-                      quantity: qty,
+                      title: variant ? `${display.title} — ${variantLabel(variant)}`.replace(/ — $/, '') : display.title,
+                      price: unitPrice,
+                      quantity: Math.min(qty, maxQty),
                       boutiqueId: data.boutiqueId,
-                      variantId: (data as { variantId?: string }).variantId,
+                      variantId: variant?.id ?? (variants.length === 0 ? data.variantId : undefined),
                     })
                   }
-                  className="flex-1 bg-[#d4af37] text-black font-semibold text-xs tracking-[0.2em] uppercase py-3.5 px-6 rounded hover:bg-[#e5c358] transition shadow-lg text-center"
+                  className="flex-1 bg-[#d4af37] text-black font-semibold text-xs tracking-[0.2em] uppercase py-3.5 px-6 rounded hover:bg-[#e5c358] transition shadow-lg text-center disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {t.product.addToCart}
+                  {unavailable ? (lang === 'ar' ? 'غير متوفر' : 'Unavailable') : t.product.addToCart}
                 </button>
 
                 <button

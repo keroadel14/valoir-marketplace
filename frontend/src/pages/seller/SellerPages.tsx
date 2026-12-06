@@ -1,17 +1,23 @@
-import { useState, useEffect, useMemo, FormEvent } from 'react'
+import { useState, useMemo, FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/stores/auth'
 import { useI18n } from '@/i18n'
-import { api } from '@/api/client'
 import { getErrorMessage } from '@/api/client'
-import { catalogApi } from '@/api/catalog'
+import { localizeStatus } from '@/utils/status'
+import {
+  sellerApi,
+  computeSellerStats,
+  type SellerOrderItem,
+  type SellerProductItem,
+} from '@/api/seller'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
+import { Spinner } from '@/components/ui/Spinner'
 import {
   Package,
   Plus,
   ShoppingBag,
-  TrendingUp,
   Search,
   CheckCircle2,
   AlertCircle,
@@ -20,42 +26,82 @@ import {
   DollarSign,
   Sparkles,
   X,
-  ArrowRight
+  ArrowRight,
 } from 'lucide-react'
 
-// Types
-export interface SellerProduct {
-  id: string
-  title: string
-  slug: string
-  basePrice: number
-  status: string
-  sku?: string
-  stockQuantity?: number
-  isFeatured?: boolean
-  createdAt?: string
-  category?: string
-  colorName?: string
-  size?: string
+export type { SellerProductItem as SellerProduct, SellerOrderItem as SellerOrder }
+
+const money = (n: number) => `$${Number(n || 0).toLocaleString()}`
+const shortDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString() : '—')
+
+function ErrorBox({ error, onRetry, lang }: { error: unknown; onRetry?: () => void; lang: string }) {
+  return (
+    <div
+      role="alert"
+      className="rounded-sm border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-500 flex items-center justify-between gap-3"
+    >
+      <span className="flex items-center gap-2">
+        <AlertCircle className="h-4 w-4 shrink-0" />
+        <span>{getErrorMessage(error)}</span>
+      </span>
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="underline shrink-0">
+          {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+        </button>
+      )}
+    </div>
+  )
 }
 
-export interface SellerOrder {
-  id: string
-  orderNumber: string
-  customerName: string
-  total: number
-  status: 'Pending' | 'Processing' | 'Shipped' | 'Delivered'
-  itemsCount: number
-  createdAt: string
-  trackingNumber?: string
-  carrier?: string
+function Kpi({
+  label,
+  value,
+  hint,
+  icon,
+  loading,
+  testId,
+}: {
+  label: string
+  value: string
+  hint?: string
+  icon: React.ReactNode
+  loading: boolean
+  testId: string
+}) {
+  return (
+    <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-5" data-testid={testId}>
+      <div className="flex items-center justify-between text-[var(--muted)] mb-3">
+        <span className="text-xs uppercase tracking-wider">{label}</span>
+        {icon}
+      </div>
+      <div className="font-display text-2xl font-semibold text-[var(--text)]">
+        {loading ? <Spinner className="h-5 w-5" /> : value}
+      </div>
+      {hint && !loading && <p className="mt-1 text-[11px] text-[var(--muted)]">{hint}</p>}
+    </div>
+  )
 }
 
-// 1. Seller Overview Screen
+// 1. Seller Overview — every number is computed from GET /seller/products and GET /seller/orders
 export function SellerOverview() {
   const { lang } = useI18n()
   const user = useAuth((s) => s.user)
+  const products = useQuery({ queryKey: ['seller-products'], queryFn: sellerApi.listProducts, enabled: !!user })
+  const orders = useQuery({ queryKey: ['seller-orders'], queryFn: sellerApi.listOrders, enabled: !!user })
+
+  const stats = useMemo(
+    () =>
+      products.data && orders.data ? computeSellerStats(products.data.items, orders.data.items) : null,
+    [products.data, orders.data],
+  )
+
   if (!user) return <Navigate to="/login" replace />
+
+  const loading = products.isLoading || orders.isLoading
+  const error = products.error || orders.error
+  const truncated = !!(products.data?.truncated || orders.data?.truncated)
+  const approved = (user.boutiqueStatus ?? '').toLowerCase() === 'approved'
+  const dash = '—'
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -68,7 +114,7 @@ export function SellerOverview() {
               <span>{lang === 'ar' ? 'منصة البوتيكات الفاخرة' : 'Atelier Portal'}</span>
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-medium text-[var(--text)]">
-              {lang === 'ar' ? `مرحباً بك، ${user.fullName || 'المدير'}` : `Welcome, ${user.fullName || 'Maison'}`}
+              {lang === 'ar' ? `مرحباً بك، ${user.fullName || ''}` : `Welcome, ${user.fullName || 'Maison'}`}
             </h1>
             <p className="mt-1 text-xs text-[var(--muted)]">
               {lang === 'ar'
@@ -76,7 +122,7 @@ export function SellerOverview() {
                 : 'Curate your luxury catalog, fulfill bespoke orders and manage your atelier'}
             </p>
           </div>
-          
+
           <Link
             to="/seller/products"
             className="btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs uppercase tracking-wider"
@@ -87,47 +133,83 @@ export function SellerOverview() {
         </div>
       </div>
 
+      {!approved && (
+        <div
+          role="status"
+          className="rounded-sm border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-500"
+        >
+          {lang === 'ar'
+            ? 'لا يمكن نشر المنتجات قبل اعتماد البوتيك من الإدارة.'
+            : 'Your boutique must be approved by the platform before you can publish products.'}
+        </div>
+      )}
+
+      {error ? (
+        <ErrorBox
+          error={error}
+          lang={lang}
+          onRetry={() => {
+            void products.refetch()
+            void orders.refetch()
+          }}
+        />
+      ) : null}
+
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-5">
-          <div className="flex items-center justify-between text-[var(--muted)] mb-3">
-            <span className="text-xs uppercase tracking-wider">{lang === 'ar' ? 'إجمالي المبيعات' : 'Gross Volume'}</span>
-            <DollarSign className="h-4 w-4 text-champagne" />
-          </div>
-          <div className="font-display text-2xl font-semibold text-[var(--text)]">$48,250</div>
-          <p className="mt-1 text-[11px] text-emerald-500 flex items-center gap-1 font-medium">
-            <TrendingUp className="h-3 w-3" />
-            <span>+14.8% {lang === 'ar' ? 'هذا الشهر' : 'vs last month'}</span>
-          </p>
-        </div>
-
-        <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-5">
-          <div className="flex items-center justify-between text-[var(--muted)] mb-3">
-            <span className="text-xs uppercase tracking-wider">{lang === 'ar' ? 'القطع المعروضة' : 'Active Pieces'}</span>
-            <Package className="h-4 w-4 text-champagne" />
-          </div>
-          <div className="font-display text-2xl font-semibold text-[var(--text)]">24</div>
-          <p className="mt-1 text-[11px] text-[var(--muted)]">{lang === 'ar' ? 'في 4 فئات معتمدة' : 'across 4 departments'}</p>
-        </div>
-
-        <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-5">
-          <div className="flex items-center justify-between text-[var(--muted)] mb-3">
-            <span className="text-xs uppercase tracking-wider">{lang === 'ar' ? 'طلبات قيد التجهيز' : 'Orders In Transit'}</span>
-            <Truck className="h-4 w-4 text-champagne" />
-          </div>
-          <div className="font-display text-2xl font-semibold text-[var(--text)]">6</div>
-          <p className="mt-1 text-[11px] text-amber-500">{lang === 'ar' ? 'تحتاج لتحديث بوليصة الشحن' : 'Require carrier tracking'}</p>
-        </div>
-
-        <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-5">
-          <div className="flex items-center justify-between text-[var(--muted)] mb-3">
-            <span className="text-xs uppercase tracking-wider">{lang === 'ar' ? 'نسبة الامتثال' : 'Fulfillment Rate'}</span>
-            <CheckCircle2 className="h-4 w-4 text-champagne" />
-          </div>
-          <div className="font-display text-2xl font-semibold text-[var(--text)]">99.4%</div>
-          <p className="mt-1 text-[11px] text-emerald-500">{lang === 'ar' ? 'فئة النخبة المعتمدة' : 'Haute Certified'}</p>
-        </div>
+        <Kpi
+          testId="kpi-gross"
+          loading={loading}
+          label={lang === 'ar' ? 'إجمالي المبيعات' : 'Gross Volume'}
+          icon={<DollarSign className="h-4 w-4 text-champagne" />}
+          value={stats ? money(stats.grossVolume) : dash}
+          hint={stats ? `${stats.paidOrders} ${lang === 'ar' ? 'طلب مدفوع' : 'paid orders'}` : undefined}
+        />
+        <Kpi
+          testId="kpi-active"
+          loading={loading}
+          label={lang === 'ar' ? 'القطع المعروضة' : 'Active Pieces'}
+          icon={<Package className="h-4 w-4 text-champagne" />}
+          value={stats ? String(stats.publishedProducts) : dash}
+          hint={stats ? `${stats.totalProducts} ${lang === 'ar' ? 'إجمالي القطع' : 'total pieces'}` : undefined}
+        />
+        <Kpi
+          testId="kpi-tofulfill"
+          loading={loading}
+          label={lang === 'ar' ? 'طلبات تنتظر الشحن' : 'Orders To Fulfill'}
+          icon={<Truck className="h-4 w-4 text-champagne" />}
+          value={stats ? String(stats.toFulfill) : dash}
+          hint={
+            stats && stats.toFulfill > 0
+              ? lang === 'ar'
+                ? 'تحتاج لتحديث بوليصة الشحن'
+                : 'Require carrier tracking'
+              : undefined
+          }
+        />
+        <Kpi
+          testId="kpi-rate"
+          loading={loading}
+          label={lang === 'ar' ? 'نسبة الامتثال' : 'Fulfillment Rate'}
+          icon={<CheckCircle2 className="h-4 w-4 text-champagne" />}
+          value={stats && stats.fulfillmentRate !== null ? `${stats.fulfillmentRate}%` : dash}
+          hint={
+            stats && stats.fulfillmentRate === null
+              ? lang === 'ar'
+                ? 'لا توجد طلبات مدفوعة بعد'
+                : 'No paid orders yet'
+              : undefined
+          }
+        />
       </div>
+
+      {truncated && (
+        <p className="text-[11px] text-[var(--muted)]">
+          {lang === 'ar'
+            ? 'تم احتساب أحدث السجلات فقط (الحد الأقصى للعرض).'
+            : 'Figures are based on the most recent records only (display limit reached).'}
+        </p>
+      )}
 
       {/* Quick Links & Status */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -138,17 +220,17 @@ export function SellerOverview() {
           <div className="space-y-2 text-xs">
             <div className="flex justify-between py-1 border-b border-[var(--border)]/60">
               <span className="text-[var(--muted)]">Boutique ID</span>
-              <span className="font-mono text-[var(--text)]">{user.boutiqueId || 'btq_8921a'}</span>
+              <span className="font-mono text-[var(--text)]">{user.boutiqueId || dash}</span>
             </div>
             <div className="flex justify-between py-1 border-b border-[var(--border)]/60">
               <span className="text-[var(--muted)]">{lang === 'ar' ? 'حالة الاعتماد' : 'Verification'}</span>
               <span className="text-champagne font-medium uppercase tracking-wider">
-                {user.boutiqueStatus || 'Approved (Active)'}
+                {localizeStatus(user.boutiqueStatus, lang)}
               </span>
             </div>
             <div className="flex justify-between py-1">
-              <span className="text-[var(--muted)]">{lang === 'ar' ? 'مستوى العمولة' : 'Platform Tier'}</span>
-              <span className="text-[var(--text)]">8.5% (Elite Atelier)</span>
+              <span className="text-[var(--muted)]">{lang === 'ar' ? 'البريد الإلكتروني' : 'Account email'}</span>
+              <span className="text-[var(--text)]">{user.email}</span>
             </div>
           </div>
         </div>
@@ -164,7 +246,9 @@ export function SellerOverview() {
             >
               <div className="flex items-center gap-2">
                 <Package className="h-4 w-4 text-champagne" />
-                <span className="font-medium text-[var(--text)]">{lang === 'ar' ? 'إدارة كتالوج المنتجات وتعديل الأسعار' : 'Catalog Management & Pricing'}</span>
+                <span className="font-medium text-[var(--text)]">
+                  {lang === 'ar' ? 'إدارة كتالوج المنتجات' : 'Catalog Management'}
+                </span>
               </div>
               <ArrowRight className="h-4 w-4 text-[var(--muted)] rtl:rotate-180" />
             </Link>
@@ -174,7 +258,9 @@ export function SellerOverview() {
             >
               <div className="flex items-center gap-2">
                 <ShoppingBag className="h-4 w-4 text-champagne" />
-                <span className="font-medium text-[var(--text)]">{lang === 'ar' ? 'متابعة الطلبات وتعيين أرقام الشحن' : 'Fulfill Orders & Add Tracking'}</span>
+                <span className="font-medium text-[var(--text)]">
+                  {lang === 'ar' ? 'متابعة الطلبات وتعيين أرقام الشحن' : 'Fulfill Orders & Add Tracking'}
+                </span>
               </div>
               <ArrowRight className="h-4 w-4 text-[var(--muted)] rtl:rotate-180" />
             </Link>
@@ -185,95 +271,55 @@ export function SellerOverview() {
   )
 }
 
-// 2. Seller Products with Full "Add Product Form" Modal
+// 2. Seller Products — list comes from GET /seller/products, creation from POST /seller/products
+const emptyForm = {
+  title: '',
+  slug: '',
+  basePrice: '',
+  description: '',
+  sku: '',
+  stockQuantity: '1',
+  colorName: '',
+  size: '',
+  publish: true,
+}
+
+const statusStyle = (status: string) =>
+  status === 'Published'
+    ? 'bg-emerald-500/15 text-emerald-500'
+    : status === 'Draft'
+    ? 'bg-[var(--border)] text-[var(--muted)]'
+    : status === 'Rejected' || status === 'Unlisted'
+    ? 'bg-red-500/15 text-red-500'
+    : 'bg-amber-500/15 text-amber-400'
+
 export function SellerProducts() {
   const { lang } = useI18n()
-  const [products, setProducts] = useState<SellerProduct[]>([])
-  const [loading, setLoading] = useState(true)
+  const qc = useQueryClient()
   const [search, setSearch] = useState('')
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [modalOpen, setModalOpen] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [successToast, setSuccessToast] = useState('')
-
-  // Form State
-  const [form, setForm] = useState({
-    title: '',
-    slug: '',
-    basePrice: '',
-    description: '',
-    sku: '',
-    stockQuantity: '1',
-    colorName: '',
-    size: '',
-    category: 'Watches',
-    publish: true,
-  })
+  const [form, setForm] = useState(emptyForm)
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false)
 
-  const categories = catalogApi.categories()
+  const query = useQuery({ queryKey: ['seller-products'], queryFn: sellerApi.listProducts })
+  const products = query.data?.items ?? []
 
-  // Load products from API with fallback
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    api.get('/seller/products')
-      .then((r) => {
-        if (!cancelled && r.data?.items) {
-          setProducts(r.data.items)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setProducts([
-            {
-              id: 'p-1',
-              title: 'Royal Chronograph Automatic 41mm',
-              slug: 'royal-chronograph-automatic',
-              basePrice: 18500,
-              status: 'Active',
-              sku: 'RO-CHR-41',
-              stockQuantity: 3,
-              isFeatured: true,
-              createdAt: '2026-03-15',
-              category: 'Watches'
-            },
-            {
-              id: 'p-2',
-              title: 'Solitaire Emerald Cut Diamond Ring',
-              slug: 'solitaire-emerald-cut-diamond-ring',
-              basePrice: 24000,
-              status: 'Active',
-              sku: 'EM-SLT-24',
-              stockQuantity: 1,
-              isFeatured: true,
-              createdAt: '2026-03-20',
-              category: 'Fine Jewelry'
-            },
-            {
-              id: 'p-3',
-              title: 'Bespoke Silk Velvet Evening Cape',
-              slug: 'bespoke-silk-velvet-evening-cape',
-              basePrice: 4200,
-              status: 'Active',
-              sku: 'CP-VLV-01',
-              stockQuantity: 5,
-              isFeatured: false,
-              createdAt: '2026-03-28',
-              category: 'Haute Couture'
-            }
-          ])
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const create = useMutation({
+    mutationFn: sellerApi.createProduct,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['seller-products'] })
+      setSuccessToast(lang === 'ar' ? 'تمت إضافة القطعة بنجاح إلى كتالوج البوتيك' : 'Piece successfully added to catalog')
+      setTimeout(() => setSuccessToast(''), 4000)
+      setModalOpen(false)
+      setForm(emptyForm)
+      setSlugManuallyEdited(false)
+    },
+    onError: (err) => setErrorMsg(getErrorMessage(err)),
+  })
+  const submitting = create.isPending
 
   // Auto-slug generator
   const handleTitleChange = (val: string) => {
@@ -291,13 +337,10 @@ export function SellerProducts() {
     })
   }
 
-  // Handle Form Submission
-  const handleCreateProduct = async (e: FormEvent) => {
+  const handleCreateProduct = (e: FormEvent) => {
     e.preventDefault()
     setErrorMsg('')
-    setSubmitting(true)
-
-    const payload = {
+    create.mutate({
       title: form.title.trim(),
       slug: form.slug.trim(),
       basePrice: parseFloat(form.basePrice) || 0,
@@ -307,67 +350,26 @@ export function SellerProducts() {
       colorName: form.colorName.trim() || undefined,
       size: form.size.trim() || undefined,
       publish: form.publish,
-    }
-
-    try {
-      const res = await api.post('/seller/products', payload).catch(() => ({ data: { id: `local-${Date.now()}` } }))
-      const newId = res.data?.id || `p-${Date.now()}`
-
-      const newProduct: SellerProduct = {
-        id: newId,
-        title: payload.title,
-        slug: payload.slug,
-        basePrice: payload.basePrice,
-        status: payload.publish ? 'Active' : 'Draft',
-        sku: payload.sku,
-        stockQuantity: payload.stockQuantity,
-        isFeatured: false,
-        createdAt: new Date().toISOString().slice(0, 10),
-        category: form.category
-      }
-
-      setProducts((prev) => [newProduct, ...prev])
-      setSuccessToast(lang === 'ar' ? 'تمت إضافة القطعة بنجاح إلى كتالوج البوتيك' : 'Piece successfully added to catalog')
-      setTimeout(() => setSuccessToast(''), 4000)
-      setModalOpen(false)
-
-      // Reset form
-      setForm({
-        title: '',
-        slug: '',
-        basePrice: '',
-        description: '',
-        sku: '',
-        stockQuantity: '1',
-        colorName: '',
-        size: '',
-        category: 'Watches',
-        publish: true,
-      })
-      setSlugManuallyEdited(false)
-    } catch (err) {
-      setErrorMsg(getErrorMessage(err))
-    } finally {
-      setSubmitting(false)
-    }
+    })
   }
 
   const filtered = useMemo(() => {
+    const s = search.toLowerCase()
     return products.filter((p) => {
-      const matchSearch =
-        p.title.toLowerCase().includes(search.toLowerCase()) ||
-        (p.sku && p.sku.toLowerCase().includes(search.toLowerCase()))
-      const matchStatus = filterStatus === 'all' || p.status.toLowerCase() === filterStatus.toLowerCase()
+      const matchSearch = p.title.toLowerCase().includes(s) || p.slug.toLowerCase().includes(s)
+      const matchStatus = filterStatus === 'all' || p.status.toLowerCase() === filterStatus
       return matchSearch && matchStatus
     })
   }, [products, search, filterStatus])
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      
       {/* Toast */}
       {successToast && (
-        <div className="rounded-sm border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-500 flex items-center gap-2">
+        <div
+          role="status"
+          className="rounded-sm border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-500 flex items-center gap-2"
+        >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{successToast}</span>
         </div>
@@ -377,18 +379,21 @@ export function SellerProducts() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-[var(--border)]/60 pb-5">
         <div>
           <h2 className="font-display text-2xl text-[var(--text)] font-medium">
-            {lang === 'ar' ? 'كتالوج ومخزون المنتجات' : 'Atelier Catalog & Stock'}
+            {lang === 'ar' ? 'كتالوج المنتجات' : 'Atelier Catalog'}
           </h2>
           <p className="mt-1 text-xs text-[var(--muted)]">
             {lang === 'ar'
-              ? 'إدارة أسعار القطع، الكميات المتوفرة، ونشر الإبداعات في المتجر'
-              : 'Add new creations, manage pricing and track available stock'}
+              ? 'إدارة أسعار القطع ونشر الإبداعات في المتجر'
+              : 'Add new creations, manage pricing and publish to the marketplace'}
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={() => {
+            setErrorMsg('')
+            setModalOpen(true)
+          }}
           className="btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs uppercase tracking-wider font-semibold shadow-md"
         >
           <Plus className="h-4 w-4" />
@@ -396,12 +401,14 @@ export function SellerProducts() {
         </button>
       </div>
 
+      {query.error ? <ErrorBox error={query.error} lang={lang} onRetry={() => void query.refetch()} /> : null}
+
       {/* Search and Filters */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--muted)]" />
           <Input
-            placeholder={lang === 'ar' ? 'بحث بالاسم أو الـ SKU...' : 'Search by piece or SKU...'}
+            placeholder={lang === 'ar' ? 'بحث بالاسم...' : 'Search by piece name...'}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="ps-9 text-xs"
@@ -410,7 +417,7 @@ export function SellerProducts() {
 
         <div className="flex items-center gap-2 text-xs">
           <span className="text-[var(--muted)]">{lang === 'ar' ? 'الحالة:' : 'Filter:'}</span>
-          {['all', 'active', 'draft'].map((s) => (
+          {['all', 'published', 'draft'].map((s) => (
             <button
               key={s}
               type="button"
@@ -433,25 +440,32 @@ export function SellerProducts() {
           <thead className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[10px] uppercase tracking-[0.2em] text-[var(--muted)]">
             <tr>
               <th className="py-3 px-4 text-start">{lang === 'ar' ? 'القطعة' : 'Piece / Creation'}</th>
-              <th className="py-3 px-4 text-start">SKU</th>
               <th className="py-3 px-4 text-start">{lang === 'ar' ? 'السعر' : 'Price'}</th>
-              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'المخزون' : 'Stock'}</th>
               <th className="py-3 px-4 text-start">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
+              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'تاريخ الإضافة' : 'Added'}</th>
               <th className="py-3 px-4 text-end">{lang === 'ar' ? 'معاينة' : 'Actions'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]/60">
-            {loading ? (
+            {query.isLoading ? (
               <tr>
-                <td colSpan={6} className="py-8 text-center text-[var(--muted)]">
+                <td colSpan={5} className="py-8 text-center text-[var(--muted)]">
                   {lang === 'ar' ? 'جاري تحميل الكتالوج...' : 'Loading creations...'}
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-[var(--muted)]">
+                <td colSpan={5} className="py-12 text-center text-[var(--muted)]">
                   <Package className="h-8 w-8 mx-auto mb-2 text-champagne/40" />
-                  <p className="font-display text-sm">{lang === 'ar' ? 'لا توجد منتجات مطابقة' : 'No matching creations found'}</p>
+                  <p className="font-display text-sm">
+                    {products.length === 0
+                      ? lang === 'ar'
+                        ? 'لا توجد منتجات بعد'
+                        : 'No creations yet'
+                      : lang === 'ar'
+                      ? 'لا توجد منتجات مطابقة'
+                      : 'No matching creations found'}
+                  </p>
                   <button
                     type="button"
                     onClick={() => setModalOpen(true)}
@@ -468,31 +482,30 @@ export function SellerProducts() {
                   <td className="py-3.5 px-4 font-medium text-[var(--text)]">
                     <div className="flex flex-col">
                       <span className="font-display text-sm">{item.title}</span>
-                      <span className="text-[10px] text-[var(--muted)]">{item.category || 'Atelier Exclusive'}</span>
+                      <span className="text-[10px] text-[var(--muted)] font-mono">{item.slug}</span>
                     </div>
                   </td>
-                  <td className="py-3.5 px-4 font-mono text-[var(--muted)]">{item.sku || '—'}</td>
-                  <td className="py-3.5 px-4 font-semibold text-champagne">${item.basePrice?.toLocaleString()}</td>
+                  <td className="py-3.5 px-4 font-semibold text-champagne">{money(item.basePrice)}</td>
                   <td className="py-3.5 px-4">
-                    <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                      (item.stockQuantity ?? 1) > 0 ? 'bg-emerald-500/15 text-emerald-500' : 'bg-red-500/15 text-red-500'
-                    }`}>
-                      {item.stockQuantity ?? 1} {lang === 'ar' ? 'قطع' : 'units'}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span className="text-[11px] font-medium text-[var(--text)]">
-                      {item.status}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-end">
-                    <Link
-                      to={`/product/${item.slug}`}
-                      className="inline-flex items-center gap-1 text-[var(--muted)] hover:text-champagne transition-colors"
-                      title={lang === 'ar' ? 'معاينة في المتجر' : 'View in Store'}
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-medium ${statusStyle(item.status)}`}
                     >
-                      <Eye className="h-3.5 w-3.5" />
-                    </Link>
+                      {localizeStatus(item.status, lang)}
+                    </span>
+                  </td>
+                  <td className="py-3.5 px-4 text-[var(--muted)]">{shortDate(item.createdAt)}</td>
+                  <td className="py-3.5 px-4 text-end">
+                    {item.status === 'Published' ? (
+                      <Link
+                        to={`/product/${item.slug}`}
+                        className="inline-flex items-center gap-1 text-[var(--muted)] hover:text-champagne transition-colors"
+                        title={lang === 'ar' ? 'معاينة في المتجر' : 'View in Store'}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                      </Link>
+                    ) : (
+                      <span className="text-[var(--muted)]">—</span>
+                    )}
                   </td>
                 </tr>
               ))
@@ -615,23 +628,8 @@ export function SellerProducts() {
                 </div>
               </div>
 
-              {/* Category, Material/Color & Size */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="mb-1 block uppercase tracking-wider text-[11px] font-medium text-[var(--text)]">
-                    {lang === 'ar' ? 'الفئة' : 'Department'}
-                  </label>
-                  <select
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    className="w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text)] focus:border-champagne outline-none"
-                  >
-                    {categories.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-
+              {/* Material/Color & Size */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="mb-1 block uppercase tracking-wider text-[11px] font-medium text-[var(--text)]">
                     {lang === 'ar' ? 'اللون أو المعدن' : 'Color / Material'}
@@ -709,173 +707,156 @@ export function SellerProducts() {
           </div>
         </div>
       )}
-
     </div>
   )
 }
 
-// 3. Seller Orders Management Screen
+// 3. Seller Orders — GET /seller/orders, POST /seller/orders/{vendorOrderId}/process|ship
 export function SellerOrders() {
   const { lang } = useI18n()
-  const [orders, setOrders] = useState<SellerOrder[]>([])
-  const [loading, setLoading] = useState(true)
-  const [shippingModal, setShippingModal] = useState<SellerOrder | null>(null)
+  const qc = useQueryClient()
+  const [shippingModal, setShippingModal] = useState<SellerOrderItem | null>(null)
   const [trackingNumber, setTrackingNumber] = useState('')
   const [carrier, setCarrier] = useState('DHL Express Luxury')
-  const [savingTracking, setSavingTracking] = useState(false)
+  const [actionError, setActionError] = useState('')
 
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    api.get('/seller/orders')
-      .then((r) => {
-        if (!cancelled && r.data) setOrders(r.data)
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setOrders([
-            {
-              id: 'ord-101',
-              orderNumber: 'VAL-89021',
-              customerName: 'Lady Eleanor Vance',
-              total: 18500,
-              status: 'Processing',
-              itemsCount: 1,
-              createdAt: '2026-04-01',
-              carrier: 'DHL Express',
-              trackingNumber: 'DHL-892184-LUX'
-            },
-            {
-              id: 'ord-102',
-              orderNumber: 'VAL-89045',
-              customerName: 'Sheikh Mansoor Al-Nuaimi',
-              total: 24000,
-              status: 'Pending',
-              itemsCount: 2,
-              createdAt: '2026-04-03'
-            },
-            {
-              id: 'ord-103',
-              orderNumber: 'VAL-88980',
-              customerName: 'Alexander De Witt',
-              total: 4200,
-              status: 'Delivered',
-              itemsCount: 1,
-              createdAt: '2026-03-22',
-              carrier: 'FedEx Priority',
-              trackingNumber: 'FDX-990142'
-            }
-          ])
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const query = useQuery({ queryKey: ['seller-orders'], queryFn: sellerApi.listOrders })
+  const orders = query.data?.items ?? []
+  const refresh = () => qc.invalidateQueries({ queryKey: ['seller-orders'] })
 
-  const handleShipOrder = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!shippingModal) return
-    setSavingTracking(true)
-    try {
-      await api.post(`/seller/orders/${shippingModal.id}/ship`, {
-        trackingNumber: trackingNumber.trim(),
-        carrier: carrier.trim()
-      }).catch(() => null)
+  const process = useMutation({
+    mutationFn: (id: string) => sellerApi.processOrder(id),
+    onSuccess: refresh,
+    onError: (err) => setActionError(getErrorMessage(err)),
+  })
 
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === shippingModal.id
-            ? { ...o, status: 'Shipped', trackingNumber, carrier }
-            : o
-        )
-      )
+  const ship = useMutation({
+    mutationFn: (v: { id: string; tracking: string; carrier: string }) =>
+      sellerApi.shipOrder(v.id, v.tracking, v.carrier),
+    onSuccess: () => {
+      void refresh()
       setShippingModal(null)
       setTrackingNumber('')
-    } finally {
-      setSavingTracking(false)
-    }
+    },
+    onError: (err) => setActionError(getErrorMessage(err)),
+  })
+
+  const handleShipOrder = (e: FormEvent) => {
+    e.preventDefault()
+    if (!shippingModal) return
+    setActionError('')
+    ship.mutate({ id: shippingModal.vendorOrderId, tracking: trackingNumber.trim(), carrier: carrier.trim() })
   }
+
+  const badge = (status: string) =>
+    status === 'Delivered'
+      ? 'bg-emerald-500/15 text-emerald-500'
+      : status === 'Shipped'
+      ? 'bg-blue-500/15 text-blue-400'
+      : status === 'Processing' || status === 'Paid'
+      ? 'bg-amber-500/15 text-amber-400'
+      : status === 'Cancelled' || status === 'Refunded'
+      ? 'bg-red-500/15 text-red-500'
+      : 'bg-[var(--border)] text-[var(--muted)]'
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="border-b border-[var(--border)]/60 pb-5">
         <h2 className="font-display text-2xl text-[var(--text)] font-medium">
-          {lang === 'ar' ? 'إدارة الطلبات والشحن المؤمن' : 'Orders & Insured Fulfillment'}
+          {lang === 'ar' ? 'إدارة الطلبات والشحن' : 'Orders & Fulfillment'}
         </h2>
         <p className="mt-1 text-xs text-[var(--muted)]">
           {lang === 'ar'
-            ? 'متابعة طلبات المقتنين وتزويدهم ببوالص الشحن الدولية المعتمدة'
-            : 'Fulfill bespoke client orders and assign high-security tracking codes'}
+            ? 'متابعة طلبات المقتنين وتزويدهم ببوالص الشحن'
+            : 'Fulfill client orders and assign tracking codes'}
         </p>
       </div>
+
+      {query.error ? <ErrorBox error={query.error} lang={lang} onRetry={() => void query.refetch()} /> : null}
+      {actionError && !shippingModal ? <ErrorBox error={new Error(actionError)} lang={lang} /> : null}
 
       <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
         <table className="w-full text-start text-xs">
           <thead className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[10px] uppercase tracking-[0.2em] text-[var(--muted)]">
             <tr>
               <th className="py-3 px-4 text-start">{lang === 'ar' ? 'رقم الطلب' : 'Order ID'}</th>
-              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'العميل' : 'Client'}</th>
-              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'المبلغ' : 'Total'}</th>
+              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'التاريخ' : 'Date'}</th>
+              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'المبلغ' : 'Subtotal'}</th>
               <th className="py-3 px-4 text-start">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
-              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'الشحن والتتبع' : 'Carrier / Tracking'}</th>
+              <th className="py-3 px-4 text-start">{lang === 'ar' ? 'رقم التتبع' : 'Tracking'}</th>
               <th className="py-3 px-4 text-end">{lang === 'ar' ? 'إجراء' : 'Fulfill'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]/60">
-            {loading ? (
+            {query.isLoading ? (
               <tr>
                 <td colSpan={6} className="py-8 text-center text-[var(--muted)]">
                   {lang === 'ar' ? 'جاري التحميل...' : 'Loading orders...'}
                 </td>
               </tr>
-            ) : orders.map((o) => (
-              <tr key={o.id} className="hover:bg-[var(--bg)]/40 transition-colors">
-                <td className="py-3.5 px-4 font-mono font-semibold text-[var(--text)]">{o.orderNumber}</td>
-                <td className="py-3.5 px-4 text-[var(--text)]">{o.customerName}</td>
-                <td className="py-3.5 px-4 font-semibold text-champagne">${o.total?.toLocaleString()}</td>
-                <td className="py-3.5 px-4">
-                  <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${
-                    o.status === 'Delivered'
-                      ? 'bg-emerald-500/15 text-emerald-500'
-                      : o.status === 'Shipped'
-                      ? 'bg-blue-500/15 text-blue-400'
-                      : o.status === 'Processing'
-                      ? 'bg-amber-500/15 text-amber-400'
-                      : 'bg-[var(--border)] text-[var(--muted)]'
-                  }`}>
-                    {o.status}
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 font-mono text-[11px] text-[var(--muted)]">
-                  {o.trackingNumber ? (
-                    <span className="text-champagne font-medium">{o.carrier}: {o.trackingNumber}</span>
-                  ) : (
-                    <span>—</span>
-                  )}
-                </td>
-                <td className="py-3.5 px-4 text-end">
-                  {o.status === 'Pending' || o.status === 'Processing' ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShippingModal(o)
-                        setTrackingNumber(o.trackingNumber || '')
-                      }}
-                      className="btn-outline px-3 py-1 text-[11px] uppercase tracking-wider inline-flex items-center gap-1 text-champagne border-champagne/40"
-                    >
-                      <Truck className="h-3 w-3" />
-                      <span>{lang === 'ar' ? 'شحن الطلب' : 'Ship'}</span>
-                    </button>
-                  ) : (
-                    <span className="text-[10px] text-emerald-500 font-medium">✓ Completed</span>
-                  )}
+            ) : orders.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-12 text-center text-[var(--muted)]">
+                  <ShoppingBag className="h-8 w-8 mx-auto mb-2 text-champagne/40" />
+                  <p className="font-display text-sm">{lang === 'ar' ? 'لا توجد طلبات بعد' : 'No orders yet'}</p>
                 </td>
               </tr>
-            ))}
+            ) : (
+              orders.map((o) => (
+                <tr key={o.vendorOrderId} className="hover:bg-[var(--bg)]/40 transition-colors">
+                  <td className="py-3.5 px-4 font-mono font-semibold text-[var(--text)]">{o.orderNumber}</td>
+                  <td className="py-3.5 px-4 text-[var(--muted)]">{shortDate(o.createdAt)}</td>
+                  <td className="py-3.5 px-4 font-semibold text-champagne">{money(o.subtotal)}</td>
+                  <td className="py-3.5 px-4">
+                    <span
+                      className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${badge(o.status)}`}
+                    >
+                      {localizeStatus(o.status, lang)}
+                    </span>
+                  </td>
+                  <td className="py-3.5 px-4 font-mono text-[11px] text-[var(--muted)]">
+                    {o.trackingNumber ? <span className="text-champagne font-medium">{o.trackingNumber}</span> : '—'}
+                  </td>
+                  <td className="py-3.5 px-4 text-end">
+                    {o.status === 'Paid' || o.status === 'Processing' ? (
+                      <div className="inline-flex items-center gap-2">
+                        {o.status === 'Paid' && (
+                          <button
+                            type="button"
+                            disabled={process.isPending}
+                            onClick={() => {
+                              setActionError('')
+                              process.mutate(o.vendorOrderId)
+                            }}
+                            className="btn-outline px-3 py-1 text-[11px] uppercase tracking-wider"
+                          >
+                            {lang === 'ar' ? 'بدء التجهيز' : 'Process'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActionError('')
+                            setShippingModal(o)
+                            setTrackingNumber(o.trackingNumber || '')
+                          }}
+                          className="btn-outline px-3 py-1 text-[11px] uppercase tracking-wider inline-flex items-center gap-1 text-champagne border-champagne/40"
+                        >
+                          <Truck className="h-3 w-3" />
+                          <span>{lang === 'ar' ? 'شحن الطلب' : 'Ship'}</span>
+                        </button>
+                      </div>
+                    ) : o.status === 'Pending' ? (
+                      <span className="text-[10px] text-[var(--muted)]">
+                        {lang === 'ar' ? 'بانتظار الدفع' : 'Awaiting payment'}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-[var(--muted)]">—</span>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -886,11 +867,14 @@ export function SellerOrders() {
           <div className="fixed inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setShippingModal(null)} />
           <div className="relative z-50 w-full max-w-md rounded-sm border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
             <h3 className="font-display text-lg text-[var(--text)] mb-1">
-              {lang === 'ar' ? 'تجهيز الشحن المؤمن للطلب' : 'Insured Shipment Dispatch'}
+              {lang === 'ar' ? 'تجهيز الشحن للطلب' : 'Shipment Dispatch'}
             </h3>
-            <p className="text-xs text-[var(--muted)] mb-4">
-              {shippingModal.orderNumber} — {shippingModal.customerName}
-            </p>
+            <p className="text-xs text-[var(--muted)] mb-4">{shippingModal.orderNumber}</p>
+            {actionError && (
+              <div role="alert" className="mb-3 rounded-sm border border-red-500/30 bg-red-500/10 p-2 text-xs text-red-500">
+                {actionError}
+              </div>
+            )}
             <form onSubmit={handleShipOrder} className="space-y-4 text-xs">
               <div>
                 <label className="mb-1 block uppercase tracking-wider text-[11px] font-medium text-[var(--text)]">
@@ -924,87 +908,58 @@ export function SellerOrders() {
                 <Button type="button" variant="outline" onClick={() => setShippingModal(null)}>
                   {lang === 'ar' ? 'إلغاء' : 'Cancel'}
                 </Button>
-                <Button type="submit" disabled={savingTracking}>
-                  {savingTracking ? '...' : (lang === 'ar' ? 'تأكيد الشحن' : 'Confirm Dispatch')}
+                <Button type="submit" disabled={ship.isPending}>
+                  {ship.isPending ? '...' : lang === 'ar' ? 'تأكيد الشحن' : 'Confirm Dispatch'}
                 </Button>
               </div>
             </form>
           </div>
         </div>
       )}
-
     </div>
   )
 }
 
-// 4. Seller Store Settings Screen
+// 4. Seller Store — read-only: the API has no boutique-profile update endpoint yet (see docs/FRONTEND_BACKEND_GAPS.md)
 export function SellerStore() {
   const { lang } = useI18n()
   const user = useAuth((s) => s.user)
-  const [storeName, setStoreName] = useState('Maison de Genève')
-  const [bio, setBio] = useState('Bespoke horology and handcrafted jewels crafted in Switzerland since 1988.')
-  const [city, setCity] = useState('Geneva, Switzerland')
-  const [saved, setSaved] = useState(false)
+  if (!user) return <Navigate to="/login" replace />
 
-  const handleSave = (e: FormEvent) => {
-    e.preventDefault()
-    setSaved(true)
-    setTimeout(() => setSaved(false), 3000)
-  }
+  const rows: [string, string][] = [
+    [lang === 'ar' ? 'اسم صاحب الحساب' : 'Account holder', user.fullName || '—'],
+    [lang === 'ar' ? 'البريد الإلكتروني' : 'Email', user.email],
+    ['Boutique ID', user.boutiqueId || '—'],
+    [lang === 'ar' ? 'حالة الاعتماد' : 'Verification', localizeStatus(user.boutiqueStatus, lang)],
+  ]
 
   return (
     <div className="max-w-2xl space-y-6 animate-in fade-in duration-300">
       <div className="border-b border-[var(--border)]/60 pb-4">
         <h2 className="font-display text-2xl text-[var(--text)] font-medium">
-          {lang === 'ar' ? 'ملف وهوية البوتيك' : 'Atelier Maison Profile'}
+          {lang === 'ar' ? 'ملف البوتيك' : 'Atelier Profile'}
         </h2>
         <p className="mt-1 text-xs text-[var(--muted)]">
           {lang === 'ar'
-            ? 'تعديل النبذة التعريفية، ومقر الدار المعروض في دليل البوتيكات العام'
-            : 'Public directory profile, atelier heritage story and concierge credentials'}
+            ? 'بيانات حسابك كما هي مسجلة في المنصة'
+            : 'Your account details as registered on the platform'}
         </p>
       </div>
 
-      {saved && (
-        <div className="rounded-sm border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-500 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4" />
-          <span>{lang === 'ar' ? 'تم حفظ التعديلات بنجاح' : 'Boutique profile updated successfully'}</span>
-        </div>
-      )}
+      <div className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-6 space-y-2 text-xs">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex justify-between py-1.5 border-b border-[var(--border)]/60 last:border-0">
+            <span className="text-[var(--muted)]">{k}</span>
+            <span className="text-[var(--text)] break-all text-end">{v}</span>
+          </div>
+        ))}
+      </div>
 
-      <form onSubmit={handleSave} className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 text-xs">
-        <div>
-          <label className="mb-1 block uppercase tracking-wider text-[11px] font-medium text-[var(--text)]">
-            {lang === 'ar' ? 'اسم البوتيك أو دار التصميم' : 'Maison / Brand Name'}
-          </label>
-          <Input value={storeName} onChange={(e) => setStoreName(e.target.value)} required />
-        </div>
-
-        <div>
-          <label className="mb-1 block uppercase tracking-wider text-[11px] font-medium text-[var(--text)]">
-            {lang === 'ar' ? 'المدينة والمقر الرئيسي' : 'City & Origin Country'}
-          </label>
-          <Input value={city} onChange={(e) => setCity(e.target.value)} required />
-        </div>
-
-        <div>
-          <label className="mb-1 block uppercase tracking-wider text-[11px] font-medium text-[var(--text)]">
-            {lang === 'ar' ? 'قصة وهوية الدار (Bio)' : 'Atelier Heritage & Bio'}
-          </label>
-          <textarea
-            rows={4}
-            className="w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--text)] focus:border-champagne outline-none"
-            value={bio}
-            onChange={(e) => setBio(e.target.value)}
-          />
-        </div>
-
-        <div className="pt-2 flex justify-end">
-          <Button type="submit" className="px-6 py-2 uppercase tracking-wider text-xs font-semibold">
-            {lang === 'ar' ? 'حفظ التغييرات' : 'Save Profile'}
-          </Button>
-        </div>
-      </form>
+      <p className="text-[11px] text-[var(--muted)]">
+        {lang === 'ar'
+          ? 'تعديل النبذة التعريفية للبوتيك سيتوفر بعد إضافة واجهة الـ API الخاصة به.'
+          : 'Editing the public boutique profile will be available once the profile API is added.'}
+      </p>
     </div>
   )
 }

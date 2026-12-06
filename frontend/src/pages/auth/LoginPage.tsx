@@ -34,8 +34,8 @@ export function LoginPage() {
   }
 
   return (
-    <div className="container-lux flex min-h-[70vh] items-center justify-center py-16">
-      <form onSubmit={onSubmit} className="card w-full max-w-md space-y-4 p-8">
+    <div className="container-lux auth-page flex min-h-[76vh] items-center justify-center py-12 sm:py-16">
+      <form onSubmit={onSubmit} className="card auth-card w-full max-w-md space-y-5 p-7 sm:p-9">
         <h1 className="font-display text-3xl">{t.auth.login}</h1>
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div>

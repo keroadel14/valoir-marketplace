@@ -177,6 +177,7 @@ builder.Services.AddScoped<IStripeConnectService, StripeConnectService>();
 builder.Services.AddScoped<IInventoryReservationService, RedisInventoryReservationService>();
 builder.Services.AddSingleton<ITokenService, JwtTokenService>();
 builder.Services.AddHostedService<OutboxProcessor>();
+builder.Services.AddHostedService<ExpiredOrderReaper>();
 builder.Services.AddSingleton<IRealtimeNotifier, Valoir.WebApi.Services.SignalRRealtimeNotifier>();
 
 var redisCs = FirstNonEmpty(

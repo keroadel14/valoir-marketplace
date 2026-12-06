@@ -38,7 +38,7 @@ export function CartPage() {
             <span>{t.cart.subtotal}</span>
             <span className="font-medium">${subtotal().toLocaleString()}</span>
           </div>
-          <p className="text-xs text-[var(--muted)]">Final totals, taxes, and payment are confirmed by the backend at checkout.</p>
+          <p className="text-xs text-[var(--muted)]">{t.buyerPages.checkoutNotice}</p>
           <Link to="/checkout"><Button className="w-full">{t.cart.checkout}</Button></Link>
         </div>
       </div>

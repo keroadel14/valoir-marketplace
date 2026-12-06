@@ -1,3 +1,4 @@
+using Valoir.Application.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Valoir.Application.Common.Interfaces;
@@ -162,59 +163,112 @@ public class CreateOrderHandler : IRequestHandler<CreateOrderCommand, CreateOrde
 
         var hold = TimeSpan.FromMinutes(10);
         var order = Order.Create(buyerId, request.ShippingAmount, hold);
-        _db.Orders.Add(order);
-        await _db.SaveChangesAsync(ct);
 
-        // Group lines by boutique
-        var linesByBoutique = lines
-            .Select(l =>
-            {
-                var v = variants.First(x => x.Id == l.VariantId);
-                var p = products[v.ProductId];
-                return (Line: l, Variant: v, Product: p, Boutique: boutiques[p.BoutiqueId]);
-            })
-            .GroupBy(x => x.Boutique.Id);
-
-        foreach (var group in linesByBoutique)
+        // Phase 1 – the order, its vendor orders, items AND the stock holds are one unit:
+        // they all commit, or (on any failure, e.g. the 3rd item is out of stock) none of them
+        // does. The reservation service joins this transaction instead of committing on its own.
+        decimal total;
+        long amountCents;
+        var tx = await _db.BeginTransactionIfSupportedAsync(ct);
+        try
         {
-            var boutique = group.First().Boutique;
-            var vo = VendorOrder.Create(order.Id, boutique.Id, boutique.CommissionRate, shippingFee: 0m);
-            _db.VendorOrders.Add(vo);
+            _db.Orders.Add(order);
             await _db.SaveChangesAsync(ct);
 
-            foreach (var row in group)
+            // Group lines by boutique
+            var linesByBoutique = lines
+                .Select(l =>
+                {
+                    var v = variants.First(x => x.Id == l.VariantId);
+                    var p = products[v.ProductId];
+                    return (Line: l, Variant: v, Product: p, Boutique: boutiques[p.BoutiqueId]);
+                })
+                .GroupBy(x => x.Boutique.Id);
+
+            foreach (var group in linesByBoutique)
             {
-                var unit = row.Variant.PriceOverride ?? row.Product.BasePrice;
-                var item = OrderItem.Create(vo.Id, row.Variant.Id, row.Line.Quantity, unit, row.Product.Title, row.Variant.Sku);
-                vo.AddItem(item);
-                _db.OrderItems.Add(item);
+                var boutique = group.First().Boutique;
+                var vo = VendorOrder.Create(order.Id, boutique.Id, boutique.CommissionRate, shippingFee: 0m);
+                _db.VendorOrders.Add(vo);
+                await _db.SaveChangesAsync(ct);
 
-                await _inventory.ReserveAsync(row.Variant.Id, order.Id, row.Line.Quantity, hold, ct);
+                foreach (var row in group)
+                {
+                    var unit = row.Variant.PriceOverride ?? row.Product.BasePrice;
+                    var item = OrderItem.Create(vo.Id, row.Variant.Id, row.Line.Quantity, unit, row.Product.Title, row.Variant.Sku);
+                    vo.AddItem(item);
+                    _db.OrderItems.Add(item);
+
+                    await _inventory.ReserveAsync(row.Variant.Id, order.Id, row.Line.Quantity, hold, ct);
+                }
+                await _db.SaveChangesAsync(ct);
             }
+
+            // Recalculate parent total from vendor orders
+            var vos = await _db.VendorOrders.Where(v => v.OrderId == order.Id).ToListAsync(ct);
+            var merchandise = vos.Sum(v => v.Subtotal + v.ShippingFee);
+            total = merchandise + request.ShippingAmount;
+            order.SetComputedTotal(merchandise, request.ShippingAmount);
             await _db.SaveChangesAsync(ct);
+
+            amountCents = (long)Math.Round(total * 100m, MidpointRounding.AwayFromZero);
+            if (amountCents < 1) throw new DomainException("Order total must be positive.");
+
+            if (tx is not null) await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            if (tx is not null) await tx.RollbackAsync(CancellationToken.None);
+            // Drop everything the failed attempt tracked so a retry in the same scope starts clean.
+            _db.ChangeTracker.Clear();
+            throw;
+        }
+        finally
+        {
+            if (tx is not null) await tx.DisposeAsync();
         }
 
-        // Recalculate parent total from vendor orders
-        var vos = await _db.VendorOrders.Where(v => v.OrderId == order.Id).ToListAsync(ct);
-        // TotalAmount is private set — domain Recalculate only via AddVendorOrder on tracked aggregate.
-        // Reload order and use Attach path: compute amount for PaymentIntent from VO subtotals.
-        var merchandise = vos.Sum(v => v.Subtotal + v.ShippingFee);
-        var total = merchandise + request.ShippingAmount;
-        order.SetComputedTotal(merchandise, request.ShippingAmount);
-        await _db.SaveChangesAsync(ct);
+        // Phase 2 – the external call. It cannot be rolled back with the database, so if it (or
+        // saving its result) fails, the order is cancelled and the holds are given back here.
+        // If even that fails, the expiry worker cancels the order once the hold runs out.
+        string piId, clientSecret;
+        try
+        {
+            (piId, clientSecret) = await _stripe.CreatePaymentIntentAsync(
+                amountCents, PlatformCurrency.Code, $"order-{order.Id:N}",
+                new Dictionary<string, string> { ["orderId"] = order.Id.ToString(), ["orderNumber"] = order.OrderNumber },
+                ct);
 
-        var amountCents = (long)Math.Round(total * 100m, MidpointRounding.AwayFromZero);
-        if (amountCents < 1) throw new DomainException("Order total must be positive.");
-
-        var (piId, clientSecret) = await _stripe.CreatePaymentIntentAsync(
-            amountCents, "aed", $"order-{order.Id:N}",
-            new Dictionary<string, string> { ["orderId"] = order.Id.ToString(), ["orderNumber"] = order.OrderNumber },
-            ct);
-
-        order.AttachPaymentIntent(piId);
-        await _db.SaveChangesAsync(ct);
+            order.AttachPaymentIntent(piId);
+            await _db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            await CancelAfterFailedCheckoutAsync(order.Id);
+            throw;
+        }
 
         return new CreateOrderResult(order.Id, order.OrderNumber, total, piId, clientSecret, order.ExpiresAt);
+    }
+
+    /// <summary>Best effort and never throws: the caller is already handling the original error.</summary>
+    private async Task CancelAfterFailedCheckoutAsync(Guid orderId)
+    {
+        try
+        {
+            _db.ChangeTracker.Clear();
+            var order = await _db.Orders.Include(o => o.VendorOrders)
+                .FirstOrDefaultAsync(o => o.Id == orderId, CancellationToken.None);
+            if (order is null || order.Status != OrderStatus.PendingPayment) return;
+
+            order.MarkFailedOrCancelled();
+            await _inventory.ReleaseByOrderAsync(orderId, CancellationToken.None);
+            await _db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch
+        {
+            // Left PendingPayment on purpose: ExpiredOrderReaper cancels it when the hold expires.
+        }
     }
 }
 

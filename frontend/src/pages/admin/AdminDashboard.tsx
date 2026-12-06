@@ -6,6 +6,13 @@ import { Spinner } from '@/components/ui/Spinner'
 import { Button } from '@/components/ui/Button'
 import { useState, useMemo } from 'react'
 
+
+import { localizeStatus } from '@/utils/status'
+function AdminCopy({ en, ar }: { en: string; ar: string }) {
+  const { lang } = useI18n()
+  return <>{lang === 'ar' ? ar : en}</>
+}
+
 function Metric({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="card p-5">
@@ -29,7 +36,7 @@ export function AdminOverviewPage() {
       <div className="card space-y-2 p-6 text-sm">
         <p className="font-medium">{t.common.error}</p>
         <p className="text-[var(--muted)]">{getErrorMessage(error)}</p>
-        <p className="text-xs text-[var(--muted)]">Requires Admin/SuperAdmin JWT and running API.</p>
+        <p className="text-xs text-[var(--muted)]"><AdminCopy en="Requires an Admin or SuperAdmin account and a running API." ar="يتطلب حساب مسؤول أو مسؤول أعلى مع تشغيل واجهة الـAPI."/></p>
       </div>
     )
   }
@@ -43,7 +50,7 @@ export function AdminOverviewPage() {
       </div>
       {data?.topBoutiques?.length ? (
         <div className="card p-6">
-          <h3 className="mb-4 font-medium">Top boutiques</h3>
+          <h3 className="mb-4 font-medium"><AdminCopy en="Top boutiques" ar="أفضل المتاجر"/></h3>
           <ul className="space-y-2 text-sm">
             {data.topBoutiques.map((b) => (
               <li key={b.boutiqueId} className="flex justify-between">
@@ -60,6 +67,7 @@ export function AdminOverviewPage() {
 
 // ── Boutiques ────────────────────────────────────────────────────────────
 export function AdminBoutiquesPage() {
+  const { lang } = useI18n()
   const { t } = useI18n()
   const [status, setStatus] = useState<string | undefined>('Pending')
   const { data, isLoading, refetch } = useQuery({
@@ -85,7 +93,7 @@ export function AdminBoutiquesPage() {
             className={`rounded-sm px-3 py-1 text-xs ${status === s ? 'bg-charcoal text-ivory dark:bg-champagne dark:text-charcoal' : 'border border-[var(--border)]'}`}
             onClick={() => setStatus(s)}
           >
-            {s ?? 'All'}
+            {lang === 'ar' ? ({ Pending: 'قيد الانتظار', Approved: 'تمت الموافقة', Suspended: 'موقوف' } as Record<string, string>)[String(s)] ?? 'الكل' : s ?? 'All'}
           </button>
         ))}
       </div>
@@ -93,9 +101,9 @@ export function AdminBoutiquesPage() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-[var(--border)] text-start text-xs uppercase tracking-wider text-[var(--muted)]">
-              <th className="p-3 text-start">Store</th>
-              <th className="p-3 text-start">Status</th>
-              <th className="p-3 text-start">Commission</th>
+              <th className="p-3 text-start"><AdminCopy en="Store" ar="المتجر"/></th>
+              <th className="p-3 text-start"><AdminCopy en="Status" ar="الحالة"/></th>
+              <th className="p-3 text-start"><AdminCopy en="Commission" ar="العمولة"/></th>
               <th className="p-3" />
             </tr>
           </thead>
@@ -106,7 +114,7 @@ export function AdminBoutiquesPage() {
                   <div className="font-medium">{b.storeName}</div>
                   <div className="text-xs text-[var(--muted)]">{b.slug}</div>
                 </td>
-                <td className="p-3">{b.status}</td>
+                <td className="p-3">{localizeStatus(b.status, lang)}</td>
                 <td className="p-3">{(b.commissionRate * 100).toFixed(1)}%</td>
                 <td className="p-3 text-end space-x-2">
                   {b.status === 'Pending' && (
@@ -120,7 +128,7 @@ export function AdminBoutiquesPage() {
             ))}
           </tbody>
         </table>
-        {!data?.items?.length && <p className="p-6 text-sm text-[var(--muted)]">No boutiques</p>}
+        {!data?.items?.length && <p className="p-6 text-sm text-[var(--muted)]"><AdminCopy en="No boutiques" ar="لا توجد متاجر"/></p>}
       </div>
     </div>
   )
@@ -128,6 +136,7 @@ export function AdminBoutiquesPage() {
 
 // ── Products ─────────────────────────────────────────────────────────────
 export function AdminProductsPage() {
+  const { lang } = useI18n()
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['admin-products'],
     queryFn: () => adminApi.products({ page: 1, pageSize: 20 }),
@@ -139,9 +148,9 @@ export function AdminProductsPage() {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-[var(--border)] text-xs uppercase text-[var(--muted)]">
-            <th className="p-3 text-start">Title</th>
-            <th className="p-3 text-start">Price</th>
-            <th className="p-3 text-start">Status</th>
+            <th className="p-3 text-start"><AdminCopy en="Title" ar="اسم المنتج"/></th>
+            <th className="p-3 text-start"><AdminCopy en="Price" ar="السعر"/></th>
+            <th className="p-3 text-start"><AdminCopy en="Status" ar="الحالة"/></th>
             <th className="p-3" />
           </tr>
         </thead>
@@ -150,10 +159,10 @@ export function AdminProductsPage() {
             <tr key={p.id} className="border-b border-[var(--border)]">
               <td className="p-3">{p.title}</td>
               <td className="p-3">${p.basePrice.toLocaleString()}</td>
-              <td className="p-3">{p.status}{p.isFeatured ? ' · Featured' : ''}</td>
+              <td className="p-3">{localizeStatus(p.status, lang)}{p.isFeatured ? (lang === 'ar' ? ' · مميز' : ' · Featured') : ''}</td>
               <td className="p-3 text-end">
                 <Button size="sm" variant="outline" onClick={() => adminApi.featureProduct(p.id, !p.isFeatured).then(() => refetch())}>
-                  Feature
+                  <AdminCopy en="Feature" ar="تمييز"/>
                 </Button>
               </td>
             </tr>
@@ -177,6 +186,7 @@ interface AdminOrderItem {
 }
 
 export function AdminOrdersPage() {
+  const { lang } = useI18n()
   const [status, setStatus] = useState<string>('All')
   const [search, setSearch] = useState('')
 
@@ -220,14 +230,14 @@ export function AdminOrdersPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display text-2xl font-medium text-[var(--text)]">Platform Orders</h2>
-          <p className="text-xs text-[var(--muted)]">Inspect all multi-vendor customer orders and payments across VALOIR</p>
+          <h2 className="font-display text-2xl font-medium text-[var(--text)]"><AdminCopy en="Platform Orders" ar="طلبات المنصة"/></h2>
+          <p className="text-xs text-[var(--muted)]"><AdminCopy en="Review customer orders and payments across the VALOIR marketplace" ar="راجع طلبات العملاء والمدفوعات عبر منصة VALOIR"/></p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {['All', 'Pending', 'Paid', 'Shipped', 'Delivered', 'Cancelled'].map((st) => (
             <button
-              key={st}
+              key={lang === 'ar' ? ({ All: 'الكل', Pending: 'قيد الانتظار', Paid: 'مدفوع', Shipped: 'تم الشحن', Delivered: 'تم التسليم', Cancelled: 'ملغي' } as Record<string, string>)[st] : st}
               onClick={() => setStatus(st)}
               className={`rounded px-3 py-1 text-xs transition-colors ${
                 status === st
@@ -235,7 +245,7 @@ export function AdminOrdersPage() {
                   : 'border border-[var(--border)] text-[var(--muted)] hover:border-champagne'
               }`}
             >
-              {st}
+              {lang === 'ar' ? ({ All: 'الكل', Pending: 'قيد الانتظار', Paid: 'مدفوع', Shipped: 'تم الشحن', Delivered: 'تم التسليم', Cancelled: 'ملغي' } as Record<string, string>)[st] : st}
             </button>
           ))}
         </div>
@@ -246,11 +256,11 @@ export function AdminOrdersPage() {
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter by Order # or Buyer ID…"
+          placeholder={lang === 'ar' ? 'ابحث برقم الطلب أو معرّف المشتري…' : 'Filter by Order # or Buyer ID…'}
           className="max-w-xs rounded border border-[var(--border)] bg-transparent px-3 py-1.5 text-xs focus:border-champagne focus:outline-none"
         />
         {data?.totalCount != null && (
-          <span className="text-xs text-[var(--muted)]">{data.totalCount} total orders</span>
+          <span className="text-xs text-[var(--muted)]">{data.totalCount} {lang === 'ar' ? 'إجمالي الطلبات' : 'total orders'}</span>
         )}
       </div>
 
@@ -258,24 +268,24 @@ export function AdminOrdersPage() {
         <div className="flex justify-center py-12"><Spinner /></div>
       ) : error ? (
         <div className="card p-6 text-sm text-[var(--muted)]">
-          <p className="font-medium text-[var(--text)]">Unable to load orders</p>
+          <p className="font-medium text-[var(--text)]"><AdminCopy en="Unable to load orders" ar="تعذر تحميل الطلبات"/></p>
           <p className="mt-1 text-xs">{getErrorMessage(error)}</p>
         </div>
       ) : orders.length === 0 ? (
         <div className="card p-12 text-center text-sm text-[var(--muted)]">
-          No orders found matching this filter.
+          {lang === 'ar' ? 'لا توجد طلبات تطابق عوامل التصفية.' : 'No orders found matching this filter.'}
         </div>
       ) : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[var(--border)] text-xs uppercase tracking-wider text-[var(--muted)]">
-                <th className="p-3 text-start">Order #</th>
-                <th className="p-3 text-start">Buyer</th>
-                <th className="p-3 text-start">Date</th>
-                <th className="p-3 text-start">Boutiques</th>
-                <th className="p-3 text-start">Total</th>
-                <th className="p-3 text-start">Status</th>
+                <th className="p-3 text-start"><AdminCopy en="Order #" ar="رقم الطلب"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Buyer" ar="المشتري"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Date" ar="التاريخ"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Boutiques" ar="المتاجر"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Total" ar="الإجمالي"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Status" ar="الحالة"/></th>
               </tr>
             </thead>
             <tbody>
@@ -286,13 +296,13 @@ export function AdminOrdersPage() {
                   <td className="p-3 text-xs text-[var(--muted)]">
                     {o.createdAt ? new Date(o.createdAt).toLocaleDateString() : '—'}
                   </td>
-                  <td className="p-3 text-xs">{o.vendorOrderCount ?? 1} boutique(s)</td>
+                  <td className="p-3 text-xs">{o.vendorOrderCount ?? 1} {lang === 'ar' ? 'متجر' : 'boutique(s)'}</td>
                   <td className="p-3 font-medium text-[var(--text)]">
                     ${(o.totalAmount ?? 0).toLocaleString()}
                   </td>
                   <td className="p-3">
                     <span className={`inline-block rounded border px-2 py-0.5 text-[10px] font-semibold uppercase ${getStatusBadge(o.status)}`}>
-                      {o.status || 'Pending'}
+                      {localizeStatus(o.status || 'Pending', lang)}
                     </span>
                   </td>
                 </tr>
@@ -316,6 +326,7 @@ interface AdminUserItem {
 }
 
 export function AdminUsersPage() {
+  const { lang } = useI18n()
   const [roleFilter, setRoleFilter] = useState<string>('All')
   const [search, setSearch] = useState('')
 
@@ -356,8 +367,8 @@ export function AdminUsersPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display text-2xl font-medium text-[var(--text)]">Platform Users</h2>
-          <p className="text-xs text-[var(--muted)]">Manage registered buyers, boutique owners, and platform administrators</p>
+          <h2 className="font-display text-2xl font-medium text-[var(--text)]"><AdminCopy en="Platform Users" ar="مستخدمو المنصة"/></h2>
+          <p className="text-xs text-[var(--muted)]"><AdminCopy en="Manage registered buyers, boutique owners, and platform administrators" ar="إدارة حسابات المشترين وأصحاب المتاجر ومسؤولي المنصة"/></p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -371,7 +382,7 @@ export function AdminUsersPage() {
                   : 'border border-[var(--border)] text-[var(--muted)] hover:border-champagne'
               }`}
             >
-              {r === 'All' ? 'All Roles' : r}
+              {lang === 'ar' ? ({ All: 'كل الأدوار', Buyer: 'مشتري', Vendor: 'بائع', Admin: 'مسؤول' } as Record<string, string>)[r] : (r === 'All' ? 'All Roles' : r)}
             </button>
           ))}
         </div>
@@ -382,11 +393,11 @@ export function AdminUsersPage() {
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by email or name…"
+          placeholder={lang === 'ar' ? 'ابحث بالبريد الإلكتروني أو الاسم…' : 'Search by email or name…'}
           className="max-w-xs rounded border border-[var(--border)] bg-transparent px-3 py-1.5 text-xs focus:border-champagne focus:outline-none"
         />
         {data?.totalCount != null && (
-          <span className="text-xs text-[var(--muted)]">{data.totalCount} accounts</span>
+          <span className="text-xs text-[var(--muted)]">{data.totalCount} {lang === 'ar' ? 'حساب' : 'accounts'}</span>
         )}
       </div>
 
@@ -394,23 +405,23 @@ export function AdminUsersPage() {
         <div className="flex justify-center py-12"><Spinner /></div>
       ) : error ? (
         <div className="card p-6 text-sm text-[var(--muted)]">
-          <p className="font-medium text-[var(--text)]">Unable to load users</p>
+          <p className="font-medium text-[var(--text)]"><AdminCopy en="Unable to load users" ar="تعذر تحميل المستخدمين"/></p>
           <p className="mt-1 text-xs">{getErrorMessage(error)}</p>
         </div>
       ) : users.length === 0 ? (
         <div className="card p-12 text-center text-sm text-[var(--muted)]">
-          No users found.
+          {lang === 'ar' ? 'لم يتم العثور على مستخدمين.' : 'No users found.'}
         </div>
       ) : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[var(--border)] text-xs uppercase tracking-wider text-[var(--muted)]">
-                <th className="p-3 text-start">User / Email</th>
-                <th className="p-3 text-start">Role(s)</th>
-                <th className="p-3 text-start">Joined</th>
-                <th className="p-3 text-start">Status</th>
-                <th className="p-3 text-end">Action</th>
+                <th className="p-3 text-start"><AdminCopy en="User / Email" ar="المستخدم / البريد الإلكتروني"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Role(s)" ar="الأدوار"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Joined" ar="تاريخ الانضمام"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Status" ar="الحالة"/></th>
+                <th className="p-3 text-end"><AdminCopy en="Action" ar="الإجراء"/></th>
               </tr>
             </thead>
             <tbody>
@@ -419,7 +430,7 @@ export function AdminUsersPage() {
                 return (
                   <tr key={u.id} className="border-b border-[var(--border)] hover:bg-[var(--muted)]/5">
                     <td className="p-3">
-                      <div className="font-medium text-[var(--text)]">{u.fullName || 'Anonymous User'}</div>
+                      <div className="font-medium text-[var(--text)]">{u.fullName || (lang === 'ar' ? 'مستخدم بدون اسم' : 'Anonymous User')}</div>
                       <div className="font-mono text-xs text-[var(--muted)]">{u.email}</div>
                     </td>
                     <td className="p-3">
@@ -460,7 +471,7 @@ export function AdminUsersPage() {
                         variant={isSuspended ? 'primary' : 'outline'}
                         onClick={() => toggleUserStatus(u)}
                       >
-                        {isSuspended ? 'Reactivate' : 'Suspend'}
+                        {lang === 'ar' ? (isSuspended ? 'إعادة التفعيل' : 'إيقاف') : (isSuspended ? 'Reactivate' : 'Suspend')}
                       </Button>
                     </td>
                   </tr>
@@ -486,6 +497,7 @@ interface AdminDisputeItem {
 }
 
 export function AdminDisputesPage() {
+  const { lang } = useI18n()
   const [status, setStatus] = useState<string>('All')
 
   const { data, isLoading, error } = useQuery({
@@ -503,14 +515,17 @@ export function AdminDisputesPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-display text-2xl font-medium text-[var(--text)]">Disputes & Claims</h2>
-          <p className="text-xs text-[var(--muted)]">Escrow resolution center for order refunds, returns, and merchant claims</p>
+          <h2 className="font-display text-2xl font-medium text-[var(--text)]"><AdminCopy en="Disputes & Claims" ar="النزاعات والمطالبات"/></h2>
+          <p className="text-xs text-[var(--muted)]"><AdminCopy en="Resolution center for order refunds, returns, and merchant claims" ar="مركز معالجة استرداد الأموال والمرتجعات ومطالبات التجار"/></p>
+          <p className="mt-1 text-[11px] text-amber-500" data-testid="disputes-readonly-note">
+            {lang === 'ar' ? 'للعرض فقط: لا تتوفر معالجة النزاعات أو رفضها عبر واجهة API حاليًا.' : 'Read-only: resolving or rejecting a dispute is not available through the API yet.'}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {['All', 'Open', 'UnderReview', 'Resolved', 'Rejected'].map((st) => (
             <button
-              key={st}
+              key={lang === 'ar' ? ({ All: 'الكل', Open: 'مفتوح', UnderReview: 'قيد المراجعة', Resolved: 'تم الحل', Rejected: 'مرفوض' } as Record<string, string>)[st] : st}
               onClick={() => setStatus(st)}
               className={`rounded px-3 py-1 text-xs transition-colors ${
                 status === st
@@ -518,7 +533,7 @@ export function AdminDisputesPage() {
                   : 'border border-[var(--border)] text-[var(--muted)] hover:border-champagne'
               }`}
             >
-              {st}
+              {lang === 'ar' ? ({ All: 'الكل', Open: 'مفتوح', UnderReview: 'قيد المراجعة', Resolved: 'تم الحل', Rejected: 'مرفوض' } as Record<string, string>)[st] : st}
             </button>
           ))}
         </div>
@@ -528,23 +543,23 @@ export function AdminDisputesPage() {
         <div className="flex justify-center py-12"><Spinner /></div>
       ) : error ? (
         <div className="card p-6 text-sm text-[var(--muted)]">
-          <p className="font-medium text-[var(--text)]">Unable to load disputes</p>
+          <p className="font-medium text-[var(--text)]"><AdminCopy en="Unable to load disputes" ar="تعذر تحميل النزاعات"/></p>
           <p className="mt-1 text-xs">{getErrorMessage(error)}</p>
         </div>
       ) : disputes.length === 0 ? (
         <div className="card p-12 text-center text-sm text-[var(--muted)]">
-          No disputes recorded on the platform. All transactions in good standing.
+          {lang === 'ar' ? 'لا توجد نزاعات مسجلة على المنصة.' : 'No disputes recorded on the platform. All transactions in good standing.'}
         </div>
       ) : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[var(--border)] text-xs uppercase tracking-wider text-[var(--muted)]">
-                <th className="p-3 text-start">Dispute ID</th>
-                <th className="p-3 text-start">Vendor Order</th>
-                <th className="p-3 text-start">Reason</th>
-                <th className="p-3 text-start">Date</th>
-                <th className="p-3 text-start">Status</th>
+                <th className="p-3 text-start"><AdminCopy en="Dispute ID" ar="معرّف النزاع"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Vendor Order" ar="طلب البائع"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Reason" ar="السبب"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Date" ar="التاريخ"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Status" ar="الحالة"/></th>
               </tr>
             </thead>
             <tbody>
@@ -558,7 +573,7 @@ export function AdminDisputesPage() {
                   </td>
                   <td className="p-3">
                     <span className="inline-block rounded bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400 uppercase">
-                      {d.status}
+                      {localizeStatus(d.status, lang)}
                     </span>
                   </td>
                 </tr>
@@ -584,6 +599,7 @@ interface AdminAuditItem {
 }
 
 export function AdminAuditPage() {
+  const { lang } = useI18n()
   const { data, isLoading, error } = useQuery({
     queryKey: ['admin-audit-log'],
     queryFn: async () => {
@@ -598,15 +614,15 @@ export function AdminAuditPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="font-display text-2xl font-medium text-[var(--text)]">System Audit Log</h2>
-        <p className="text-xs text-[var(--muted)]">Immutable security trail of administrative interventions, approvals, and overrides</p>
+        <h2 className="font-display text-2xl font-medium text-[var(--text)]"><AdminCopy en="System Audit Log" ar="سجل تدقيق النظام"/></h2>
+        <p className="text-xs text-[var(--muted)]"><AdminCopy en="Security record of administrative actions, approvals, and overrides" ar="سجل أمني لإجراءات الإدارة والموافقات والاستثناءات"/></p>
       </div>
 
       {isLoading ? (
         <div className="flex justify-center py-12"><Spinner /></div>
       ) : error ? (
         <div className="card p-6 text-sm text-[var(--muted)]">
-          <p className="font-medium text-[var(--text)]">Unable to load audit trail</p>
+          <p className="font-medium text-[var(--text)]"><AdminCopy en="Unable to load audit trail" ar="تعذر تحميل سجل التدقيق"/></p>
           <p className="mt-1 text-xs">{getErrorMessage(error)}</p>
         </div>
       ) : logs.length === 0 ? (
@@ -618,11 +634,11 @@ export function AdminAuditPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[var(--border)] text-xs uppercase tracking-wider text-[var(--muted)]">
-                <th className="p-3 text-start">Timestamp</th>
-                <th className="p-3 text-start">Admin User</th>
-                <th className="p-3 text-start">Action</th>
-                <th className="p-3 text-start">Target</th>
-                <th className="p-3 text-start">IP Address</th>
+                <th className="p-3 text-start"><AdminCopy en="Timestamp" ar="التوقيت"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Admin User" ar="المسؤول"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Action" ar="الإجراء"/></th>
+                <th className="p-3 text-start"><AdminCopy en="Target" ar="الهدف"/></th>
+                <th className="p-3 text-start"><AdminCopy en="IP Address" ar="عنوان IP"/></th>
               </tr>
             </thead>
             <tbody>
