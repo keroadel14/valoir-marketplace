@@ -94,7 +94,7 @@ describe('catalogApi category + boutique', () => {
     const res = await catalogApi.list({ category: 'jewelry', pageSize: 1, page: 2 })
     expect(res.totalCount).toBe(2)
     expect(res.items.map((p) => p.title)).toEqual(['Pearl Earrings'])
-    expect(get.mock.calls[0][1]?.params).toMatchObject({ pageSize: 100, page: 1 })
+    expect(get.mock.calls[0][1]?.params).toMatchObject({ pageSize: 48, page: 1 })
   })
   it('passes the boutique slug to the API', async () => {
     get.mockResolvedValue({ data: { items: [], page: 1, pageSize: 12, totalCount: 0, totalPages: 1 } })

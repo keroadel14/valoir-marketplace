@@ -51,12 +51,12 @@ type ApiPaged<T> = { items: T[]; page: number; pageSize: number; totalCount: num
 
 export const catalogApi = {
   async list(filters: ProductFilters = {}): Promise<PagedResult<ProductListItem> & { source: 'api' | 'demo' }> {
-    // The API cannot filter by category, so a category request reads up to 100 products and filters/pages them here.
+    // The API cannot filter by category, so a category request reads every page and filters/pages them here.
     const clientCategory = !!filters.category
     const page = filters.page ?? 1
     const pageSize = filters.pageSize ?? 12
     try {
-      const { data } = await api.get<ApiPaged<{
+      type ApiItem = {
         id: string
         boutiqueId: string
         boutiqueName: string
@@ -67,18 +67,27 @@ export const catalogApi = {
         isFeatured: boolean
         createdAt: string
         availableStock: number
-      }>>('/catalog/products', {
-        params: {
-          search: filters.search,
-          minPrice: filters.minPrice,
-          maxPrice: filters.maxPrice,
-          featuredOnly: filters.featuredOnly,
-          sort: filters.sort ?? 'newest',
-          page: clientCategory ? 1 : page,
-          pageSize: clientCategory ? 100 : pageSize,
-          boutiqueSlug: filters.seller,
-        },
-      })
+      }
+      const fetchPage = (p: number, size: number) =>
+        api.get<ApiPaged<ApiItem>>('/catalog/products', {
+          params: {
+            search: filters.search,
+            minPrice: filters.minPrice,
+            maxPrice: filters.maxPrice,
+            featuredOnly: filters.featuredOnly,
+            sort: filters.sort ?? 'newest',
+            page: p,
+            pageSize: size,
+            boutiqueSlug: filters.seller,
+          },
+        })
+      // The API returns at most 48 products per page, so a category filter reads every page before filtering here.
+      const { data } = await fetchPage(clientCategory ? 1 : page, clientCategory ? 48 : pageSize)
+      if (clientCategory) {
+        const pages = data.totalPages ?? Math.ceil(data.totalCount / data.pageSize)
+        const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => fetchPage(i + 2, 48)))
+        for (const r of rest) data.items.push(...r.data.items)
+      }
       let items: ProductListItem[] = data.items.map((p) => ({
         id: p.id,
         boutiqueId: p.boutiqueId,
