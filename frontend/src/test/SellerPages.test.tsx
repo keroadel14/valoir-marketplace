@@ -13,6 +13,7 @@ vi.mock('@/api/seller', async () => {
       createProduct: vi.fn(),
       processOrder: vi.fn(),
       shipOrder: vi.fn(),
+      stats: vi.fn(),
     },
   }
 })
@@ -22,6 +23,8 @@ import { SellerOverview, SellerProducts, SellerOrders, SellerStore } from '@/pag
 
 const api = vi.mocked(sellerApi)
 
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
+
 const page = <T,>(items: T[]) => ({ items, totalCount: items.length, truncated: false })
 
 const products = [
@@ -29,14 +32,15 @@ const products = [
   { id: 'p2', title: 'Draft Ring', slug: 'draft-ring', basePrice: 900, status: 'Draft', isFeatured: false, createdAt: '2026-03-02T00:00:00Z' },
 ]
 const orders = [
-  { vendorOrderId: 'vo1', orderId: 'o1', orderNumber: 'VAL-1001', subtotal: 2400, status: 'Paid', createdAt: '2026-03-03T00:00:00Z', trackingNumber: null },
-  { vendorOrderId: 'vo2', orderId: 'o2', orderNumber: 'VAL-1002', subtotal: 600, status: 'Delivered', createdAt: '2026-03-04T00:00:00Z', trackingNumber: 'TRK-9' },
-  { vendorOrderId: 'vo3', orderId: 'o3', orderNumber: 'VAL-1003', subtotal: 5000, status: 'Pending', createdAt: '2026-03-05T00:00:00Z', trackingNumber: null },
+  { vendorOrderId: 'vo1', orderId: 'o1', orderNumber: 'VAL-1001', subtotal: 2400, status: 'Paid', createdAt: daysAgo(3), trackingNumber: null },
+  { vendorOrderId: 'vo2', orderId: 'o2', orderNumber: 'VAL-1002', subtotal: 600, status: 'Delivered', createdAt: daysAgo(4), trackingNumber: 'TRK-9' },
+  { vendorOrderId: 'vo3', orderId: 'o3', orderNumber: 'VAL-1003', subtotal: 5000, status: 'Pending', createdAt: daysAgo(5), trackingNumber: null },
 ]
 
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  api.stats.mockResolvedValue({ averageRating: null, reviewCount: 0, topProducts: [] })
   signIn()
 })
 afterEach(() => signOut())
@@ -57,6 +61,44 @@ describe('SellerOverview', () => {
     expect(screen.queryByText('$48,250')).not.toBeInTheDocument()
     expect(screen.queryByText('99.4%')).not.toBeInTheDocument()
     expect(screen.queryByText('btq_8921a')).not.toBeInTheDocument()
+  })
+
+  it('filters by date range: old orders only count under "All time"', async () => {
+    api.listProducts.mockResolvedValue(page(products))
+    api.listOrders.mockResolvedValue(page([
+      ...orders,
+      { vendorOrderId: 'vo-old', orderId: 'o9', orderNumber: 'VAL-0001', subtotal: 1000, status: 'Delivered', createdAt: daysAgo(200), trackingNumber: 'T' },
+    ]))
+    renderWithProviders(<SellerOverview />)
+
+    await waitFor(() => expect(within(screen.getByTestId('kpi-gross')).getByText('$3,000')).toBeInTheDocument()) // default: last 30 days
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: /date range/i }), 'all')
+    await waitFor(() => expect(within(screen.getByTestId('kpi-gross')).getByText('$4,000')).toBeInTheDocument())
+  })
+
+  it('shows the store rating and best sellers computed by /seller/stats', async () => {
+    api.listProducts.mockResolvedValue(page(products))
+    api.listOrders.mockResolvedValue(page(orders))
+    api.stats.mockResolvedValue({
+      averageRating: 4.6, reviewCount: 23,
+      topProducts: [{ productId: 'p1', title: 'Silk Cape', slug: 'silk-cape', unitsSold: 7, revenue: 16800 }],
+    })
+    renderWithProviders(<SellerOverview />)
+    expect(await screen.findByTestId('store-rating')).toHaveTextContent('4.6')
+    expect(screen.getByTestId('store-rating')).toHaveTextContent('(23)')
+    const top = await screen.findByTestId('top-products')
+    expect(within(top).getByRole('link', { name: 'Silk Cape' })).toHaveAttribute('href', '/product/silk-cape')
+    expect(top).toHaveTextContent('$16,800')
+  })
+
+  it('says so when there are no reviews or sales yet (and a failing stats call never breaks the page)', async () => {
+    api.listProducts.mockResolvedValue(page(products))
+    api.listOrders.mockResolvedValue(page(orders))
+    api.stats.mockRejectedValue(new Error('stats down'))
+    renderWithProviders(<SellerOverview />)
+    expect(await screen.findByText(/no reviews yet/i)).toBeInTheDocument()
+    expect(screen.getByText(/best sellers will appear here/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('shows zero/empty states for a brand-new seller instead of invented numbers', async () => {

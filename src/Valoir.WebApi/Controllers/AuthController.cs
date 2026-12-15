@@ -58,4 +58,35 @@ public class AuthController : ControllerBase
         await _mediator.Send(new LogoutCommand(req.RefreshToken, ClientIp), ct);
         return NoContent();
     }
+
+    [HttpPost("forgot-password")]
+    [AllowAnonymous]
+    public async Task<ActionResult<ForgotPasswordResult>> ForgotPassword([FromBody] ForgotPasswordRequest req, CancellationToken ct)
+    {
+        // Same answer for every address; the reset link is e-mailed (and also returned, in Development only).
+        var result = await _mediator.Send(new ForgotPasswordCommand(req.Email, ClientIp), ct);
+        return Ok(result);
+    }
+
+    [HttpPost("reset-password")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest req, CancellationToken ct)
+    {
+        await _mediator.Send(new ResetPasswordCommand(req.Email, req.Token, req.NewPassword, ClientIp), ct);
+        return NoContent();
+    }
+
+    /// <summary>Which external sign-in providers are configured (the client ids are public).</summary>
+    [HttpGet("providers")]
+    [AllowAnonymous]
+    public async Task<ActionResult<AuthProvidersResponse>> Providers(CancellationToken ct)
+        => Ok(await _mediator.Send(new GetAuthProvidersQuery(), ct));
+
+    [HttpPost("external/{provider}")]
+    [AllowAnonymous]
+    public async Task<ActionResult<AuthResponse>> ExternalLogin(string provider, [FromBody] ExternalLoginRequest req, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new ExternalLoginCommand(provider, req.Token, ClientIp), ct);
+        return Ok(result);
+    }
 }

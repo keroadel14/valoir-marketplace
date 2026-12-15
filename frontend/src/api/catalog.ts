@@ -5,7 +5,9 @@
  */
 import type { ProductVariant } from '@/utils/variants'
 import { api } from './client'
-import type { ProductFilters, ProductListItem, PagedResult } from '@/types'
+import type { ProductFilters, ProductListItem, PagedResult, PublicBoutique } from '@/types'
+import { matchesCategory, CATEGORY_KEYS } from '@/utils/category'
+import { getProductDisplay } from '@/utils/productImages'
 import axios from 'axios'
 
 const DEMO: ProductListItem[] = [
@@ -17,8 +19,15 @@ const DEMO: ProductListItem[] = [
   { id: 'd6', boutiqueId: 'b3', title: 'Leather Weekender', slug: 'leather-weekender', basePrice: 1100, status: 'Published', isFeatured: false, createdAt: new Date().toISOString(), brand: 'Studio Harmonia', rating: 4.4 },
 ]
 
+const slugify = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+const DEMO_BOUTIQUES: Record<string, string> = { b1: 'Maison Lumen', b2: 'Atelier Noor', b3: 'Studio Harmonia' }
+const demoItems = (): ProductListItem[] =>
+  DEMO.map((p) => ({ ...p, brand: p.brand ?? DEMO_BOUTIQUES[p.boutiqueId], boutiqueSlug: slugify(p.brand ?? DEMO_BOUTIQUES[p.boutiqueId] ?? '') }))
+
 function filterDemo(f: ProductFilters = {}): PagedResult<ProductListItem> {
-  let items = [...DEMO]
+  let items = demoItems()
+  if (f.seller) items = items.filter((p) => p.boutiqueSlug === f.seller)
+  if (f.category) items = items.filter((p) => matchesCategory(f.category, getProductDisplay(p).title))
   if (f.search) {
     const s = f.search.toLowerCase()
     items = items.filter((p) => p.title.toLowerCase().includes(s) || p.brand?.toLowerCase().includes(s))
@@ -42,6 +51,10 @@ type ApiPaged<T> = { items: T[]; page: number; pageSize: number; totalCount: num
 
 export const catalogApi = {
   async list(filters: ProductFilters = {}): Promise<PagedResult<ProductListItem> & { source: 'api' | 'demo' }> {
+    // The API cannot filter by category, so a category request reads up to 100 products and filters/pages them here.
+    const clientCategory = !!filters.category
+    const page = filters.page ?? 1
+    const pageSize = filters.pageSize ?? 12
     try {
       const { data } = await api.get<ApiPaged<{
         id: string
@@ -61,12 +74,12 @@ export const catalogApi = {
           maxPrice: filters.maxPrice,
           featuredOnly: filters.featuredOnly,
           sort: filters.sort ?? 'newest',
-          page: filters.page ?? 1,
-          pageSize: filters.pageSize ?? 12,
+          page: clientCategory ? 1 : page,
+          pageSize: clientCategory ? 100 : pageSize,
           boutiqueSlug: filters.seller,
         },
       })
-      const items: ProductListItem[] = data.items.map((p) => ({
+      let items: ProductListItem[] = data.items.map((p) => ({
         id: p.id,
         boutiqueId: p.boutiqueId,
         title: p.title,
@@ -76,7 +89,13 @@ export const catalogApi = {
         isFeatured: p.isFeatured,
         createdAt: p.createdAt,
         brand: p.boutiqueName,
+        boutiqueSlug: p.boutiqueSlug,
       }))
+      if (clientCategory) {
+        items = items.filter((p) => matchesCategory(filters.category, getProductDisplay(p).title))
+        const totalCount = items.length
+        return { items: items.slice((page - 1) * pageSize, page * pageSize), page, pageSize, totalCount, totalPages: Math.ceil(totalCount / pageSize) || 1, source: 'api' }
+      }
       const totalPages = data.totalPages ?? (Math.ceil(data.totalCount / data.pageSize) || 1)
       return { items, page: data.page, pageSize: data.pageSize, totalCount: data.totalCount, totalPages, source: 'api' }
     } catch (err) {
@@ -87,6 +106,36 @@ export const catalogApi = {
       }
       return { ...filterDemo(filters), source: 'demo' }
     }
+  },
+
+  /** One boutique from GET /catalog/boutiques/{slug}; null when it does not exist. */
+  async boutique(slug: string): Promise<PublicBoutique | null> {
+    try {
+      const { data } = await api.get<PublicBoutique>(`/catalog/boutiques/${encodeURIComponent(slug)}`)
+      return data
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response && err.response.status < 500) return null
+      const mine = demoItems().filter((p) => p.boutiqueSlug === slug)
+      if (mine.length === 0) return null
+      return { id: mine[0].boutiqueId, storeName: mine[0].brand ?? slug, slug, approvedAt: null, productCount: mine.length, isDemo: true }
+    }
+  },
+
+  /**
+   * Boutique directory. There is no "list boutiques" endpoint, so it is derived from the published products
+   * (up to 100 newest): every distinct boutique, how many of those products it has and a few of its pieces.
+   */
+  async boutiques(): Promise<{ boutiques: { id: string; name: string; slug: string; productCount: number; sample: ProductListItem[] }[]; source: 'api' | 'demo' }> {
+    const res = await catalogApi.list({ pageSize: 100, sort: 'featured' })
+    const map = new Map<string, { id: string; name: string; slug: string; productCount: number; sample: ProductListItem[] }>()
+    for (const p of res.items) {
+      if (!p.boutiqueSlug) continue
+      const cur = map.get(p.boutiqueSlug) ?? { id: p.boutiqueId, name: p.brand ?? p.boutiqueSlug, slug: p.boutiqueSlug, productCount: 0, sample: [] }
+      cur.productCount += 1
+      if (cur.sample.length < 3) cur.sample.push(p)
+      map.set(p.boutiqueSlug, cur)
+    }
+    return { boutiques: [...map.values()].sort((a, b) => b.productCount - a.productCount), source: res.source }
   },
 
   async getBySlug(slug: string): Promise<(ProductListItem & { description?: string; variantId?: string; isDemo?: boolean; variants?: ProductVariant[] }) | null> {
@@ -124,12 +173,11 @@ export const catalogApi = {
       return {
         ...p,
         isDemo: true,
-        description:
-          'An exclusive piece from our curated network of independent ateliers. Crafted with exceptional materials and finished by hand.',
+        description: undefined,
       }
     }
   },
 
   brands: () => ['Maison Lumen', 'Atelier Noor', 'Studio Harmonia'],
-  categories: () => ['Fashion', 'Jewelry', 'Home', 'Accessories'],
+  categories: () => [...CATEGORY_KEYS] as string[],
 }

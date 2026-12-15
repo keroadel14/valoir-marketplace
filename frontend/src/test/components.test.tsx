@@ -56,14 +56,14 @@ describe('ProductCard', () => {
     expect(screen.getByText('$2,400')).toBeInTheDocument()
   })
 
-  it('SHOP opens the product page instead of adding a line that cannot be ordered', async () => {
+  it('View opens the product page instead of adding a line that cannot be ordered', async () => {
     renderWithProviders(
       <Routes>
         <Route path="/" element={<ProductCard product={product} />} />
         <Route path="/product/:slug" element={<div>pdp</div>} />
       </Routes>,
     )
-    await userEvent.click(screen.getByRole('button', { name: /shop/i }))
+    await userEvent.click(screen.getByRole('link', { name: 'View' }))
     expect(screen.getByText('pdp')).toBeInTheDocument()
     expect(useCart.getState().items).toHaveLength(0)
   })
@@ -99,7 +99,7 @@ describe('BuyerReturnsPage', () => {
   it('is honest that returns are not available yet and points to the policy', async () => {
     const { BuyerReturnsPage } = await import('@/pages/buyer/ReturnsPage')
     renderWithProviders(<BuyerReturnsPage />)
-    expect(screen.getByText(/from your account is not available yet/i)).toBeInTheDocument()
+    expect(screen.getByText(/is not available yet/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /returns policy/i })).toHaveAttribute('href', '/legal/returns')
   })
 })

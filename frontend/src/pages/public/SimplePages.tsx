@@ -1,368 +1,200 @@
-import React, { useState, useMemo } from 'react'
-import { Link } from 'react-router-dom'
+import { useMemo, useState } from 'react'
+import { Link, Navigate, useParams } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowRight, BadgeCheck, Check, ChevronLeft, ChevronRight, Plus, Search, Store } from 'lucide-react'
 import { useI18n } from '@/i18n'
-import { 
-  Sparkles, 
-  Search, 
-  MapPin, 
-  Star, 
-  ShoppingBag, 
-  ShieldCheck, 
-  ArrowRight,
-  Compass,
-  ArrowUpRight
-} from 'lucide-react'
+import { catalogApi } from '@/api/catalog'
+import { followsApi } from '@/api/follows'
+import { useAuth } from '@/stores/auth'
+import { getProductDisplay } from '@/utils/productImages'
+import { ProductCard } from '@/components/product/ProductCard'
+import { ProductImage } from '@/components/product/ProductImage'
+import { DemoDataBanner } from '@/components/ui/DemoDataBanner'
+import { EmptyBlock, Skeleton } from '@/components/dashboard/ui'
+import { LogoMark } from '@/components/brand/Logo'
 
-interface CuratedBoutique {
-  id: string
-  name: string
-  slug: string
-  origin: string
-  category: 'Fashion' | 'Jewelry' | 'Home' | 'Accessories'
-  tagline: string
-  description: string
-  rating: number
-  reviewsCount: number
-  verified: boolean
-  featuredPieces: number
-  established: string
-  accentColor: string
+function PageHero({ eyebrow, title, text, children }: { eyebrow?: string; title: string; text?: string; children?: React.ReactNode }) {
+  return (
+    <section className="hero">
+      <div className="container-lux relative py-12 text-center md:py-16">
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+        <h1 className="text-on-dark mt-2 font-display text-4xl font-semibold md:text-5xl">{title}</h1>
+        {text && <p className="text-on-dark-muted mx-auto mt-3 max-w-2xl text-sm md:text-base">{text}</p>}
+        {children}
+      </div>
+    </section>
+  )
 }
 
-const CURATED_BOUTIQUES: CuratedBoutique[] = [
-  {
-    id: 'b1',
-    name: 'Maison Lumen',
-    slug: 'maison-lumen',
-    origin: 'Paris, France',
-    category: 'Fashion',
-    tagline: 'Haute Couture & Tailored Silks',
-    description: 'Specializing in archival silhouettes, structured wools, and organic mulberry silk evening pieces crafted in our Parisian atelier.',
-    rating: 4.9,
-    reviewsCount: 128,
-    verified: true,
-    featuredPieces: 24,
-    established: '2019',
-    accentColor: 'from-[#2c2724] to-[#1a1715]',
-  },
-  {
-    id: 'b2',
-    name: 'Atelier Noor',
-    slug: 'atelier-noor',
-    origin: 'Cairo & Milan',
-    category: 'Jewelry',
-    tagline: 'High Jewelry & Ethically Sourced Gems',
-    description: 'Combining timeless Mediterranean heritage with modern Italian precision. Hand-set emeralds, south-sea pearls, and 18k reclaimed gold.',
-    rating: 5.0,
-    reviewsCount: 94,
-    verified: true,
-    featuredPieces: 18,
-    established: '2021',
-    accentColor: 'from-[#1e2a22] to-[#121c15]',
-  },
-  {
-    id: 'b3',
-    name: 'Studio Harmonia',
-    slug: 'studio-harmonia',
-    origin: 'Kyoto & Zurich',
-    category: 'Home',
-    tagline: 'Minimalist Ceramics & Living Sculptures',
-    description: 'Architectural stoneware, hand-thrown porcelain vases, and cast bronze home objects influenced by wabi-sabi philosophy.',
-    rating: 4.8,
-    reviewsCount: 67,
-    verified: true,
-    featuredPieces: 15,
-    established: '2020',
-    accentColor: 'from-[#29221f] to-[#181412]',
-  },
-  {
-    id: 'b4',
-    name: 'Cuir & Métier',
-    slug: 'cuir-et-metier',
-    origin: 'Florence, Italy',
-    category: 'Accessories',
-    tagline: 'Artisanal Vegetable-Tanned Leatherware',
-    description: 'Saddle-stitched travel bags, structured briefcases, and bespoke leather goods made exclusively from Tuscan certified tanneries.',
-    rating: 4.9,
-    reviewsCount: 82,
-    verified: true,
-    featuredPieces: 12,
-    established: '2018',
-    accentColor: 'from-[#2b201a] to-[#18110d]',
-  },
-  {
-    id: 'b5',
-    name: 'Solis Horology',
-    slug: 'solis-horology',
-    origin: 'Geneva, Switzerland',
-    category: 'Jewelry',
-    tagline: 'Independent Watchmaking & Complications',
-    description: 'Micro-rotor movements, guilloché dials, and limited production timepieces assembled by master horologists.',
-    rating: 4.95,
-    reviewsCount: 43,
-    verified: true,
-    featuredPieces: 8,
-    established: '2022',
-    accentColor: 'from-[#1e232e] to-[#11141c]',
-  },
-  {
-    id: 'b6',
-    name: 'Élixir Botanica',
-    slug: 'elixir-botanica',
-    origin: 'Grasse, France',
-    category: 'Home',
-    tagline: 'Niche Extrait de Parfum & Scented Vessels',
-    description: 'Rare botanicals distilled using centuries-old enfleurage techniques, poured into hand-blown smoked crystal vessels.',
-    rating: 4.85,
-    reviewsCount: 56,
-    verified: true,
-    featuredPieces: 14,
-    established: '2021',
-    accentColor: 'from-[#281e26] to-[#191017]',
-  },
-]
-
+// ── Boutique directory — derived from the real catalogue (there is no "list boutiques" endpoint) ───────
 export function SellersPage() {
   const { t, lang } = useI18n()
+  const ar = lang === 'ar'
   const [search, setSearch] = useState('')
-  const [selectedCategory, setSelectedCategory] = useState<string>('All')
-
-  const categories = [t.directory.all, t.directory.fashion, t.directory.jewelry, t.directory.home, t.directory.accessories]
-  const categoryKeys = ['All', 'Fashion', 'Jewelry', 'Home', 'Accessories']
-
-  const filteredBoutiques = useMemo(() => {
-    return CURATED_BOUTIQUES.filter((b: CuratedBoutique) => {
-      const matchesSearch = 
-        b.name.toLowerCase().includes(search.toLowerCase()) ||
-        b.tagline.toLowerCase().includes(search.toLowerCase()) ||
-        b.origin.toLowerCase().includes(search.toLowerCase()) ||
-        b.description.toLowerCase().includes(search.toLowerCase())
-      
-      const matchesCategory = selectedCategory === 'All' || b.category === selectedCategory
-
-      return matchesSearch && matchesCategory
-    })
-  }, [search, selectedCategory])
+  const q = useQuery({ queryKey: ['boutiques-directory'], queryFn: () => catalogApi.boutiques() })
+  const list = useMemo(() => {
+    const s = search.trim().toLowerCase()
+    return (q.data?.boutiques ?? []).filter((b) => !s || b.name.toLowerCase().includes(s))
+  }, [q.data, search])
 
   return (
-    <div className="min-h-screen pb-20">
-      {/* Hero Header */}
-      <div className="relative border-b border-[var(--border)] bg-gradient-to-b from-stone-900 via-stone-950 to-stone-900 py-16 text-stone-100">
-        <div className="container-lux relative z-10 text-center max-w-3xl mx-auto">
-          <div className="inline-flex items-center gap-2 rounded-full border border-champagne/30 bg-champagne/10 px-4 py-1 text-xs uppercase tracking-widest text-champagne mb-4">
-            <Sparkles className="h-3.5 w-3.5" />
-            {t.directory.curated}
-          </div>
-          <h1 className="font-display text-4xl md:text-5xl tracking-tight text-ivory">
-            {t.nav.sellers}
-          </h1>
-          <p className="mt-4 text-base text-stone-400 font-serif leading-relaxed">
-            {t.directory.sellersIntro}
-          </p>
+    <div>
+      {q.data?.source === 'demo' && <DemoDataBanner />}
+      <PageHero eyebrow={t.directory.curated} title={t.nav.sellers} text={ar ? 'بوتيكات مستقلة يعرض كل منها قطعه على فالوار.' : 'Independent boutiques, each showing its pieces on VALOIR.'}>
+        <label className="search-field mx-auto mt-6 !h-12 max-w-md" style={{ background: 'rgba(255,255,255,.08)', borderColor: 'rgba(255,255,255,.18)' }}>
+          <Search className="h-4 w-4" style={{ color: 'var(--gold-light)' }} />
+          <input className="!text-white" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={ar ? 'ابحث عن بوتيك…' : 'Search boutiques…'} aria-label={ar ? 'ابحث عن بوتيك' : 'Search boutiques'} />
+        </label>
+      </PageHero>
 
-          {/* Search & Categories Bar */}
-          <div className="mt-8 flex flex-col sm:flex-row items-center gap-3">
-            <div className="relative flex-1 w-full">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-stone-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearch(e.target.value)}
-                placeholder={t.directory.sellerSearch}
-                className="w-full rounded-md border border-stone-800 bg-stone-900/90 pl-10 pr-4 py-2.5 text-sm text-stone-100 placeholder-stone-500 focus:border-champagne focus:outline-none focus:ring-1 focus:ring-champagne transition-colors"
-              />
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
-              {categories.map((cat, index) => (
-                <button
-                  key={categoryKeys[index]}
-                  onClick={() => setSelectedCategory(categoryKeys[index])}
-                  className={`rounded-md px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
-                    selectedCategory === categoryKeys[index]
-                      ? 'bg-champagne text-charcoal shadow-sm'
-                      : 'bg-stone-900 text-stone-400 hover:text-stone-200 border border-stone-800'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Boutiques Directory Grid */}
-      <div className="container-lux mt-12">
-        {filteredBoutiques.length === 0 ? (
-          <div className="card text-center py-16 px-4 max-w-md mx-auto">
-            <Compass className="h-10 w-10 text-[var(--muted)] mx-auto mb-3" />
-            <h3 className="font-display text-lg">{t.directory.noBoutiques}</h3>
-            <p className="text-xs text-[var(--muted)] mt-1">
-              {t.directory.adjustSearch}
-            </p>
-            <button
-              onClick={() => { setSearch(''); setSelectedCategory('All') }}
-              className="mt-4 text-xs text-champagne hover:underline"
-            >
-              {t.directory.resetFilters}
-            </button>
-          </div>
+      <div className="container-lux mt-10">
+        {q.isLoading ? (
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-64 w-full !rounded-[18px]" />)}</div>
+        ) : list.length === 0 ? (
+          <EmptyBlock icon={<Store className="h-6 w-6" />} title={ar ? 'لا توجد بوتيكات' : 'No boutiques found'} text={search ? (ar ? 'جرّب كلمة بحث أخرى.' : 'Try a different search.') : (ar ? 'ستظهر البوتيكات هنا عند نشر منتجاتها.' : 'Boutiques appear here once they publish products.')} />
         ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {filteredBoutiques.map((b: CuratedBoutique) => (
-              <div
-                key={b.id}
-                className="card group flex flex-col justify-between overflow-hidden border border-[var(--border)] transition-all duration-300 hover:border-champagne/60 hover:shadow-lg"
-              >
-                <div>
-                  <div className={`h-28 bg-gradient-to-r ${b.accentColor} p-4 flex justify-between items-start text-stone-100 relative`}>
-                    <span className="rounded bg-black/40 px-2 py-0.5 text-[10px] font-mono tracking-wider backdrop-blur-sm uppercase">
-                      Est. {b.established}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded bg-black/40 px-2 py-0.5 text-[10px] font-medium backdrop-blur-sm text-champagne">
-                      <Star className="h-3 w-3 fill-champagne text-champagne" />
-                      {b.rating.toFixed(1)} ({b.reviewsCount})
-                    </span>
-                  </div>
-
-                  <div className="p-6">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <h2 className="font-display text-xl tracking-tight text-[var(--text)] group-hover:text-champagne transition-colors">
-                          {b.name}
-                        </h2>
-                        {b.verified && (
-                          <span title="Vetted Atelier" className="inline-flex items-center">
-                            <ShieldCheck className="h-4 w-4 text-champagne flex-shrink-0" />
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-[var(--muted)] flex items-center gap-1 mt-0.5">
-                        <MapPin className="h-3 w-3" />
-                        {b.origin} · {lang === 'ar' ? ({ Fashion: t.directory.fashion, Jewelry: t.directory.jewelry, Home: t.directory.home, Accessories: t.directory.accessories }[b.category]) : b.category}
-                      </p>
-                    </div>
-
-                    <p className="mt-3 font-serif text-sm font-medium text-[var(--text)]">
-                      {b.tagline}
-                    </p>
-
-                    <p className="mt-2 text-xs leading-relaxed text-[var(--muted)] line-clamp-3">
-                      {b.description}
-                    </p>
-                  </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {list.map((b) => (
+              <Link key={b.slug} to={`/sellers/${b.slug}`} className="card group block overflow-hidden transition hover:-translate-y-1 hover:border-[color:var(--gold)]">
+                <div className="grid grid-cols-3 gap-px" style={{ background: 'var(--border)' }}>
+                  {[0, 1, 2].map((i) => {
+                    const p = b.sample[i]
+                    return <div key={i} className="aspect-square" style={{ background: 'var(--surface-2)' }}>{p && <ProductImage src={getProductDisplay(p).photoUrl} fallback={getProductDisplay(p).imageUrl} alt={p.title} className="h-full w-full object-cover" />}</div>
+                  })}
                 </div>
-
-                <div className="border-t border-[var(--border)] bg-[var(--surface)]/50 px-6 py-3.5 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                    <ShoppingBag className="h-3.5 w-3.5 text-champagne" />
-                    <span>{b.featuredPieces} {t.directory.piecesAvailable}</span>
+                <div className="flex items-center gap-4 p-5">
+                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl" style={{ background: 'var(--sb-bg)' }}><LogoMark size={26} /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-display text-lg font-semibold">{b.name}</p>
+                    <p className="text-xs" style={{ color: 'var(--muted)' }}>{b.productCount} {ar ? 'قطعة' : b.productCount === 1 ? 'piece' : 'pieces'}</p>
                   </div>
-                  <Link
-                    to={`/shop?seller=${encodeURIComponent(b.slug)}`}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-champagne hover:gap-1.5 transition-all"
-                  >
-                    {t.directory.exploreAtelier}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
+                  <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1 rtl:rotate-180 rtl:group-hover:-translate-x-1" style={{ color: 'var(--accent)' }} />
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
 
-        {/* Call-to-action for Artisans */}
-        <div className="mt-16 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center max-w-2xl mx-auto shadow-sm">
-          <h3 className="font-display text-2xl">{t.directory.artisanTitle}</h3>
-          <p className="mt-2 text-xs text-[var(--muted)] leading-relaxed">
-            {t.directory.artisanText}
-          </p>
-          <div className="mt-5">
-            <Link
-              to="/register/seller"
-              className="inline-flex items-center gap-2 rounded-md bg-champagne px-5 py-2.5 text-xs font-semibold text-charcoal hover:bg-champagne/90 transition-colors shadow-sm"
-            >
-              {t.directory.openBoutique}
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </Link>
+/** Follow / Following toggle. Signed-out visitors are sent to sign in. Uses GET/POST/DELETE /buyer/follows. */
+function FollowButton({ boutiqueId, demo }: { boutiqueId: string; demo?: boolean }) {
+  const { lang } = useI18n()
+  const ar = lang === 'ar'
+  const user = useAuth((s) => s.user)
+  const qc = useQueryClient()
+  const follows = useQuery({ queryKey: ['my-follows'], queryFn: followsApi.list, enabled: !!user && !demo, retry: false })
+  const following = !!follows.data?.some((f) => f.boutiqueId === boutiqueId)
+  const toggle = useMutation({
+    mutationFn: () => (following ? followsApi.unfollow(boutiqueId) : followsApi.follow(boutiqueId)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['my-follows'] }),
+  })
+  if (demo) return null
+  if (!user) return <Link to="/login" className="btn-gold mt-4 px-6 py-2.5 text-sm sm:mt-0 sm:ms-auto"><Plus className="h-4 w-4" />{ar ? 'تابع' : 'Follow'}</Link>
+  if (!user.roles.includes('Buyer')) return null
+  return (
+    <button type="button" aria-pressed={following} disabled={toggle.isPending || follows.isLoading} onClick={() => toggle.mutate()}
+      className={`${following ? 'btn-outline text-on-dark' : 'btn-gold'} mt-4 px-6 py-2.5 text-sm sm:mt-0 sm:ms-auto`}
+      style={following ? { border: '1px solid rgba(255,255,255,.3)' } : undefined}>
+      {following ? <><Check className="h-4 w-4" />{ar ? 'تتابعه' : 'Following'}</> : <><Plus className="h-4 w-4" />{ar ? 'تابع' : 'Follow'}</>}
+    </button>
+  )
+}
+
+// ── Public boutique page: GET /catalog/boutiques/{slug} + GET /catalog/products?boutiqueSlug= ───────────
+export function BoutiquePage() {
+  const { slug = '' } = useParams()
+  const { t, lang } = useI18n()
+  const ar = lang === 'ar'
+  const [page, setPage] = useState(1)
+  const [sort, setSort] = useState<'newest' | 'featured' | 'price_asc' | 'price_desc'>('newest')
+  const boutique = useQuery({ queryKey: ['boutique', slug], queryFn: () => catalogApi.boutique(slug), enabled: !!slug })
+  const products = useQuery({ queryKey: ['boutique-products', slug, page, sort], queryFn: () => catalogApi.list({ seller: slug, page, pageSize: 12, sort }), enabled: !!slug })
+
+  if (boutique.isLoading) {
+    return <div className="container-lux py-16"><Skeleton className="h-40 w-full !rounded-3xl" /></div>
+  }
+  const b = boutique.data
+  if (!b) {
+    return (
+      <div className="container-lux py-20">
+        <EmptyBlock icon={<Store className="h-6 w-6" />} title={ar ? 'البوتيك غير موجود' : 'Boutique not found'} text={ar ? 'قد يكون الرابط خاطئاً أو أن البوتيك غير معتمد بعد.' : 'The link may be wrong or the boutique is not approved yet.'}
+          action={<Link to="/sellers" className="btn-gold px-6 py-2.5">{t.nav.sellers}</Link>} />
+      </div>
+    )
+  }
+  const since = b.approvedAt ? new Date(b.approvedAt).getFullYear() : null
+  const data = products.data
+
+  return (
+    <div>
+      {(b.isDemo || data?.source === 'demo') && <DemoDataBanner />}
+      <section className="hero">
+        <div className="container-lux relative flex flex-col items-center gap-5 py-12 text-center sm:flex-row sm:text-start md:py-16">
+          <span className="grid h-24 w-24 shrink-0 place-items-center rounded-3xl" style={{ background: 'var(--sb-bg)', border: '1px solid rgba(255,255,255,.12)' }}><LogoMark size={52} /></span>
+          <div className="min-w-0">
+            <p className="eyebrow">{ar ? 'بوتيك' : 'Boutique'}</p>
+            <h1 className="text-on-dark mt-1 font-display text-4xl font-semibold md:text-5xl">{b.storeName}</h1>
+            <p className="text-on-dark-muted mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm sm:justify-start">
+              <span className="inline-flex items-center gap-1.5"><BadgeCheck className="h-4 w-4" style={{ color: 'var(--gold-light)' }} />{ar ? 'بوتيك معتمد' : 'Verified boutique'}</span>
+              {since && <span>{ar ? `على فالوار منذ ${since}` : `On VALOIR since ${since}`}</span>}
+              <span>{b.productCount} {ar ? 'قطعة منشورة' : 'published pieces'}</span>
+            </p>
           </div>
+          <FollowButton boutiqueId={b.id} demo={b.isDemo} />
         </div>
+      </section>
+
+      <div className="container-lux mt-10">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="section-title !text-2xl">{ar ? 'قطع البوتيك' : 'Pieces'}</h2>
+          <select className="input !w-auto !rounded-full !py-2 text-[13px]" value={sort} aria-label={t.shop.sort} onChange={(e) => { setSort(e.target.value as typeof sort); setPage(1) }}>
+            <option value="newest">{t.shop.newest}</option><option value="featured">{t.shop.featured}</option><option value="price_asc">{t.shop.priceAsc}</option><option value="price_desc">{t.shop.priceDesc}</option>
+          </select>
+        </div>
+        {products.isLoading ? (
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="aspect-[4/5] w-full !rounded-[18px]" />)}</div>
+        ) : !data || data.items.length === 0 ? (
+          <EmptyBlock title={ar ? 'لا توجد قطع منشورة بعد' : 'No published pieces yet'} />
+        ) : (
+          <div className="grid grid-cols-2 gap-4 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">{data.items.map((p) => <ProductCard key={p.id} product={p} />)}</div>
+        )}
+        {data && data.totalPages > 1 && (
+          <div className="mt-10 flex items-center justify-center gap-3">
+            <button type="button" className="tb-btn" disabled={page <= 1} aria-label={ar ? 'السابق' : 'Previous page'} onClick={() => setPage((p) => p - 1)}>{ar ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button>
+            <span className="text-sm font-semibold">{data.page} / {data.totalPages}</span>
+            <button type="button" className="tb-btn" disabled={page >= data.totalPages} aria-label={ar ? 'التالي' : 'Next page'} onClick={() => setPage((p) => p + 1)}>{ar ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button>
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
+// ── Categories — each links to the shop filtered by that category ───────────────────────────────────
+const CATEGORY_CARDS = [
+  { key: 'fashion', art: 1, en: 'Fashion & Couture', ar: 'أزياء وكوتور' },
+  { key: 'leather', art: 36, en: 'Leather Goods', ar: 'الجلود الفاخرة' },
+  { key: 'jewelry', art: 102, en: 'Fine Jewelry', ar: 'مجوهرات راقية' },
+  { key: 'watches', art: 101, en: 'Watches', ar: 'الساعات' },
+  { key: 'beauty', art: 87, en: 'Scent & Care', ar: 'عطور وعناية' },
+  { key: 'home', art: 71, en: 'Living & Art', ar: 'ديكور وفنون' },
+]
 export function CategoriesPage() {
-  const { t, lang } = useI18n()
-
-  const curatedCategories = [
-    {
-      title: lang === 'ar' ? t.directory.categoryFashion : 'Fashion & Haute Couture',
-      categoryQuery: 'Fashion',
-      description: lang === 'ar' ? t.directory.categoryFashionText : 'Structured wool overcoats, archival silks, and hand-draped eveningwear from Parisian and Milanese ateliers.',
-      itemCount: '142 pieces',
-      imageGradient: 'from-stone-900 to-amber-950/40',
-      tag: 'Couture',
-    },
-    {
-      title: lang === 'ar' ? t.directory.categoryJewelry : 'Fine Jewelry & Watches',
-      categoryQuery: 'Jewelry',
-      description: lang === 'ar' ? t.directory.categoryJewelryText : 'Natural emeralds, south-sea pearls, 18k recycled gold, and limited-run complications by independent horologists.',
-      itemCount: '86 pieces',
-      imageGradient: 'from-emerald-950/60 to-stone-900',
-      tag: 'High Craft',
-    },
-    {
-      title: lang === 'ar' ? t.directory.categoryHome : 'Artisanal Home & Objects',
-      categoryQuery: 'Home',
-      description: lang === 'ar' ? t.directory.categoryHomeText : 'Hand-thrown stoneware, architectural vases, and bronze decor created with intentional restraint.',
-      itemCount: '64 pieces',
-      imageGradient: 'from-amber-950/50 to-stone-900',
-      tag: 'Living Art',
-    },
-    {
-      title: lang === 'ar' ? t.directory.categoryAccessories : 'Leatherware & Accessories',
-      categoryQuery: 'Accessories',
-      description: lang === 'ar' ? t.directory.categoryAccessoriesText : 'Vegetable-tanned Tuscan travel luggage, hand-stitched card cases, and silk scarves printed by heritage houses.',
-      itemCount: '98 pieces',
-      imageGradient: 'from-orange-950/50 to-stone-900',
-      tag: 'Handcrafted',
-    },
-  ]
-
+  const { lang } = useI18n()
+  const ar = lang === 'ar'
   return (
-    <div className="container-lux py-14">
-      <div className="mb-10 text-center max-w-xl mx-auto">
-        <h1 className="font-display text-4xl md:text-5xl">{t.nav.categories}</h1>
-        <p className="mt-3 text-sm text-[var(--muted)] font-serif">
-          {t.directory.categoriesIntro}
-        </p>
-      </div>
-
-      <div className="grid gap-6 sm:grid-cols-2">
-        {curatedCategories.map((c) => (
-          <Link
-            key={c.categoryQuery}
-            to={`/shop?category=${encodeURIComponent(c.categoryQuery)}`}
-            className={`card group relative flex min-h-[220px] flex-col justify-between overflow-hidden border border-[var(--border)] bg-gradient-to-br ${c.imageGradient} p-8 transition-all hover:border-champagne hover:scale-[1.01]`}
-          >
-            <div className="flex justify-between items-start">
-              <span className="rounded bg-black/50 px-2.5 py-1 text-[11px] font-mono uppercase tracking-wider text-champagne backdrop-blur-sm">
-                {c.tag}
-              </span>
-              <span className="text-xs text-stone-300 font-mono">
-                {c.itemCount}
-              </span>
-            </div>
-
-            <div className="mt-8">
-              <h2 className="font-display text-2xl text-stone-100 group-hover:text-champagne transition-colors flex items-center justify-between">
-                {c.title}
-                <ArrowRight className="h-5 w-5 opacity-0 group-hover:opacity-100 group-hover:translate-x-1 transition-all text-champagne" />
-              </h2>
-              <p className="mt-2 text-xs leading-relaxed text-stone-300/80 font-serif">
-                {c.description}
-              </p>
+    <div>
+      <PageHero title={ar ? 'الأقسام' : 'Categories'} text={ar ? 'تصفّح القطع حسب القسم.' : 'Browse the collection by category.'} />
+      <div className="container-lux mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        {CATEGORY_CARDS.map((c) => (
+          <Link key={c.key} to={`/shop?category=${c.key}`} className="card group overflow-hidden transition hover:-translate-y-1 hover:border-[color:var(--gold)]">
+            <ProductImage src={`/images/products/p${String(c.art).padStart(3, '0')}.svg`} alt={ar ? c.ar : c.en} className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
+            <div className="flex items-center justify-between p-5">
+              <span className="font-display text-xl font-semibold">{ar ? c.ar : c.en}</span>
+              <ArrowRight className="h-4 w-4 rtl:rotate-180" style={{ color: 'var(--accent)' }} />
             </div>
           </Link>
         ))}
@@ -371,100 +203,22 @@ export function CategoriesPage() {
   )
 }
 
+/** Brands and boutiques are the same thing on VALOIR, so /brands shows the boutique directory. */
 export function BrandsPage() {
-  const { t, lang } = useI18n()
-
-  const brandsList = [
-    {
-      name: 'Maison Lumen',
-      craft: lang === 'ar' ? t.directory.brandMaisonCraft : 'Haute Couture Silks & Structured Tailoring',
-      location: 'Paris, France',
-      pieces: 24,
-    },
-    {
-      name: 'Atelier Noor',
-      craft: lang === 'ar' ? t.directory.brandNoorCraft : 'High Jewelry & Ethically Sourced Gemstones',
-      location: 'Cairo & Milan',
-      pieces: 18,
-    },
-    {
-      name: 'Studio Harmonia',
-      craft: lang === 'ar' ? t.directory.brandHarmoniaCraft : 'Minimalist Stoneware & Architectural Ceramics',
-      location: 'Kyoto & Zurich',
-      pieces: 15,
-    },
-    {
-      name: 'Cuir & Métier',
-      craft: lang === 'ar' ? t.directory.brandCuirCraft : 'Hand-Stitched Tuscan Leather Goods',
-      location: 'Florence, Italy',
-      pieces: 12,
-    },
-  ]
-
-  return (
-    <div className="container-lux py-14">
-      <div className="mb-10 text-center max-w-xl mx-auto">
-        <h1 className="font-display text-4xl md:text-5xl">{t.nav.brands}</h1>
-        <p className="mt-3 text-sm text-[var(--muted)] font-serif">
-          {t.directory.brandsIntro}
-        </p>
-      </div>
-
-      <div className="grid gap-6 sm:grid-cols-2">
-        {brandsList.map((b) => (
-          <Link
-            key={b.name}
-            to={`/shop?brand=${encodeURIComponent(b.name)}`}
-            className="card group flex flex-col justify-between p-8 border border-[var(--border)] transition-all hover:border-champagne hover:shadow-md"
-          >
-            <div>
-              <div className="flex justify-between items-center text-xs text-[var(--muted)]">
-                <span>{b.location}</span>
-                <span className="font-mono text-[11px]">{b.pieces} {t.directory.items}</span>
-              </div>
-              <h2 className="mt-4 font-display text-2xl text-[var(--text)] group-hover:text-champagne transition-colors">
-                {b.name}
-              </h2>
-              <p className="mt-2 text-xs text-[var(--muted)] font-serif">
-                {b.craft}
-              </p>
-            </div>
-
-            <div className="mt-6 flex items-center justify-between border-t border-[var(--border)] pt-4 text-xs font-semibold text-champagne">
-              <span>{t.directory.viewCollection}</span>
-              <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" />
-            </div>
-          </Link>
-        ))}
-      </div>
-    </div>
-  )
+  return <Navigate to="/sellers" replace />
 }
 
 export function NotFoundPage() {
   const { t } = useI18n()
   return (
     <div className="container-lux flex min-h-[60vh] flex-col items-center justify-center py-20 text-center">
-      <span className="font-mono text-xs uppercase tracking-widest text-champagne">
-        Error 404
-      </span>
-      <h1 className="mt-2 font-display text-6xl tracking-tight">{t.directory.notFoundTitle}</h1>
-      <p className="mt-4 max-w-md text-sm text-[var(--muted)] font-serif leading-relaxed">
-        {t.directory.notFoundText}
-      </p>
-      <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
-        <Link
-          to="/"
-          className="rounded-md bg-charcoal px-6 py-2.5 text-xs font-semibold text-ivory hover:bg-stone-800 dark:bg-champagne dark:text-charcoal transition-colors"
-        >
-          {t.directory.returnHome}
-        </Link>
-        <Link
-          to="/shop"
-          className="rounded-md border border-[var(--border)] px-6 py-2.5 text-xs font-semibold text-[var(--text)] hover:border-champagne transition-colors"
-        >
-          {t.directory.exploreCatalog}
-        </Link>
+      <LogoMark size={56} className="mb-4 opacity-80" />
+      <span className="eyebrow">Error 404</span>
+      <h1 className="mt-2 font-display text-5xl font-semibold tracking-tight md:text-6xl">{t.directory.notFoundTitle}</h1>
+      <p className="mt-4 max-w-md text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>{t.directory.notFoundText}</p>
+      <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <Link to="/" className="btn-gold px-6 py-2.5">{t.directory.returnHome}</Link>
+        <Link to="/shop" className="btn-outline px-6 py-2.5">{t.directory.exploreCatalog}</Link>
       </div>
     </div>
   )

@@ -72,7 +72,15 @@ async function fetchAll<T>(
   return { items, totalCount, truncated: items.length < totalCount }
 }
 
+/** GET /seller/stats — computed from reviews and paid orders. */
+export interface SellerStatsDto {
+  averageRating: number | null
+  reviewCount: number
+  topProducts: { productId: string; title: string; slug: string; unitsSold: number; revenue: number }[]
+}
+
 export const sellerApi = {
+  stats: () => api.get<SellerStatsDto>('/seller/stats').then((r) => r.data),
   listProducts: () => fetchAll<SellerProductItem>('/seller/products', 100),
   listOrders: () => fetchAll<SellerOrderItem>('/seller/orders', PAGE_SIZE),
   createProduct: (body: CreateSellerProductPayload) =>

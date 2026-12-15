@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Travertine Fluted Sculptural Vase">
+<defs>
+<linearGradient id="bg71" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3E6DF"/><stop offset="1" stop-color="#E4CEC3"/></linearGradient>
+<linearGradient id="m71" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EFCBC3"/><stop offset=".55" stop-color="#D9A9A0"/><stop offset="1" stop-color="#B27D74"/></linearGradient>
+<linearGradient id="d71" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9A9A0"/><stop offset="1" stop-color="#B27D74"/></linearGradient>
+<linearGradient id="g71" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow71" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg71)"/><rect width="600" height="600" fill="url(#glow71)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M262,100 L338,100 L330,170 C410,220 456,310 440,400 C428,470 376,508 300,508 C224,508 172,470 160,400 C144,310 190,220 270,170Z" fill="url(#m71)"/>
+<ellipse cx="300" cy="100" rx="38" ry="10" fill="url(#d71)"/><path d="M210,260 C250,300 350,300 390,260 M184,340 C240,386 360,386 416,340" stroke="#00000018" stroke-width="4" fill="none"/></g></svg>

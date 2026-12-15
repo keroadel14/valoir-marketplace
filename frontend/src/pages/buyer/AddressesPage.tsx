@@ -64,19 +64,19 @@ export function AddressesPage() {
 
   return (
     <div className="space-y-8">
-      <div><p className="dashboard-eyebrow">{ar ? 'دفتر العناوين' : 'ADDRESS BOOK'}</p><h2 className="font-display text-2xl">{t.buyer.addresses}</h2></div>
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      <div><h1 className="font-display text-3xl font-semibold">{t.buyer.addresses}</h1><p className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>{ar ? 'أين نوصّل طلباتك.' : 'Where we deliver your orders.'}</p></div>
+      {error && <p role="alert" className="text-sm" style={{ color: 'var(--danger)' }}>{error}</p>}
 
       {list.isLoading ? (
         <div className="flex justify-center py-6"><Spinner /></div>
       ) : list.error ? (
-        <p role="alert" className="text-sm text-red-600">{getErrorMessage(list.error)}</p>
+        <p role="alert" className="text-sm" style={{ color: 'var(--danger)' }}>{getErrorMessage(list.error)}</p>
       ) : (list.data ?? []).length === 0 ? (
         <p className="text-sm text-[var(--muted)]">{ar ? 'لا توجد عناوين محفوظة حتى الآن.' : 'No saved addresses yet.'}</p>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2">
           {list.data!.map((a) => (
-            <li key={a.id} className="card space-y-1 p-4 text-sm">
+            <li key={a.id} className="card space-y-1 p-5 text-sm" style={a.isDefault ? { borderColor: 'var(--gold)' } : undefined}>
               <p className="font-medium">
                 {a.label} {a.isDefault && <span className="ms-2 text-xs text-champagne">{ar ? 'افتراضي' : 'Default'}</span>}
               </p>
@@ -86,11 +86,11 @@ export function AddressesPage() {
               </p>
               <div className="flex gap-3 pt-2 text-xs">
                 {!a.isDefault && (
-                  <button type="button" className="text-champagne" onClick={() => makeDefault.mutate(a.id)}>
+                  <button type="button" className="font-semibold" style={{ color: 'var(--accent-strong)' }} onClick={() => makeDefault.mutate(a.id)}>
                     {ar ? 'تعيين كافتراضي' : 'Make default'}
                   </button>
                 )}
-                <button type="button" className="text-red-600" onClick={() => remove.mutate(a.id)}>
+                <button type="button" className="font-semibold" style={{ color: 'var(--danger)' }} onClick={() => remove.mutate(a.id)}>
                   {ar ? 'حذف' : 'Delete'}
                 </button>
               </div>
@@ -99,7 +99,7 @@ export function AddressesPage() {
         </ul>
       )}
 
-      <form onSubmit={submit} className="card grid gap-3 p-5 sm:grid-cols-2">
+      <form onSubmit={submit} className="card grid gap-3 p-6 sm:grid-cols-2">
         <h3 className="font-display text-lg sm:col-span-2">{ar ? 'إضافة عنوان جديد' : 'Add an address'}</h3>
         <Input required placeholder={ar ? 'الاسم بالكامل' : 'Full name'} value={form.fullName} onChange={set('fullName')} />
         <Input required placeholder={ar ? 'رقم الهاتف' : 'Phone'} value={form.phone} onChange={set('phone')} />

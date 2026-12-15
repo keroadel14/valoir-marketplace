@@ -5,6 +5,7 @@ import { authApi } from '@/api/auth'
 import { getErrorMessage } from '@/api/client'
 import { useAuth } from '@/stores/auth'
 import { Button } from '@/components/ui/Button'
+import { AuthShell } from './AuthShell'
 import { Input } from '@/components/ui/Input'
 import { Check, Eye, EyeOff, Lock, Mail, User, AlertCircle } from 'lucide-react'
 
@@ -74,26 +75,14 @@ export function RegisterBuyerPage() {
   }
 
   return (
-    <div className="container-lux auth-page flex min-h-[80vh] items-center justify-center py-12 sm:py-16">
-      <div className="w-full max-w-md">
-        
-        {/* Editorial Heading */}
-        <div className="text-center mb-8">
-          <div className="inline-flex h-10 w-10 items-center justify-center rounded-sm border border-champagne/40 bg-champagne/10 text-champagne font-display text-xl font-bold mb-3">
-            V
-          </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-medium tracking-wide text-[var(--text)]">
-            {t.auth.buyerRegister}
-          </h1>
-          <p className="mt-2 text-xs uppercase tracking-[0.2em] text-[var(--muted)] font-light">
-            {lang === 'ar' ? 'انضم إلى مجتمع مقتني القطع الفاخرة' : 'Exclusive Access to Curated Luxury'}
-          </p>
-        </div>
-
-        {/* Card Form */}
+    <AuthShell wide
+      title={t.auth.buyerRegister}
+      subtitle={lang === 'ar' ? 'انضم إلى مجتمع مقتني القطع الفاخرة.' : 'Exclusive access to curated luxury.'}
+      panelTitle={lang === 'ar' ? 'انضم إلى فالوار' : 'Join VALOIR'}
+      panelText={lang === 'ar' ? 'أنشئ حسابك لتتبع طلباتك وحفظ مفضلاتك وإتمام الشراء بسرعة.' : 'Create your account to track orders, save favourites and check out faster.'}>
         <form
           onSubmit={onSubmit}
-          className="rounded-sm border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8 shadow-xl space-y-5"
+          className="space-y-5"
         >
           {error && (
             <div className="rounded-sm border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-500">
@@ -273,8 +262,6 @@ export function RegisterBuyerPage() {
             </Link>
           </p>
         </form>
-
-      </div>
-    </div>
+    </AuthShell>
   )
 }

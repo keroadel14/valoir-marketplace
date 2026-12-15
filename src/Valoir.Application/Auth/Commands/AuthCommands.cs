@@ -55,3 +55,36 @@ public class RefreshTokenCommandValidator : AbstractValidator<RefreshTokenComman
         RuleFor(x => x.RefreshToken).NotEmpty();
     }
 }
+
+public record ForgotPasswordCommand(string Email, string? IpAddress) : IRequest<ForgotPasswordResult>;
+public record ResetPasswordCommand(string Email, string Token, string NewPassword, string? IpAddress) : IRequest;
+public record ExternalLoginCommand(string Provider, string Token, string? IpAddress) : IRequest<AuthResponse>;
+public record GetAuthProvidersQuery : IRequest<AuthProvidersResponse>;
+
+public class ForgotPasswordCommandValidator : AbstractValidator<ForgotPasswordCommand>
+{
+    public ForgotPasswordCommandValidator()
+    {
+        RuleFor(x => x.Email).NotEmpty().EmailAddress();
+    }
+}
+
+public class ResetPasswordCommandValidator : AbstractValidator<ResetPasswordCommand>
+{
+    public ResetPasswordCommandValidator()
+    {
+        RuleFor(x => x.Email).NotEmpty().EmailAddress();
+        RuleFor(x => x.Token).NotEmpty();
+        RuleFor(x => x.NewPassword).MinimumLength(12);
+    }
+}
+
+public class ExternalLoginCommandValidator : AbstractValidator<ExternalLoginCommand>
+{
+    public ExternalLoginCommandValidator()
+    {
+        RuleFor(x => x.Provider).NotEmpty();
+        RuleFor(x => x.Token).NotEmpty();
+    }
+}
+

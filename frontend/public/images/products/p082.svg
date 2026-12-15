@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Monolithic Stone Bookends (Pair)">
+<defs>
+<linearGradient id="bg82" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EDE6F0"/><stop offset="1" stop-color="#DAD0E2"/></linearGradient>
+<linearGradient id="m82" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8D9BA7"/><stop offset=".55" stop-color="#5E6B77"/><stop offset="1" stop-color="#3C4650"/></linearGradient>
+<linearGradient id="d82" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5E6B77"/><stop offset="1" stop-color="#3C4650"/></linearGradient>
+<linearGradient id="g82" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow82" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg82)"/><rect width="600" height="600" fill="url(#glow82)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><rect x="150" y="190" width="120" height="290" rx="12" fill="url(#m82)"/><rect x="150" y="440" width="190" height="40" rx="10" fill="url(#d82)"/><rect x="330" y="190" width="120" height="290" rx="12" fill="url(#m82)"/><rect x="260" y="440" width="190" height="40" rx="10" fill="url(#d82)"/>
+<path d="M180,230 L240,230 M180,270 L240,270 M360,230 L420,230" stroke="#ffffff33" stroke-width="5"/></g></svg>

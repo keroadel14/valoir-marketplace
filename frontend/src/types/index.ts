@@ -24,6 +24,7 @@ export interface ProductListItem {
   createdAt: string
   imageUrl?: string
   brand?: string
+  boutiqueSlug?: string
   rating?: number
 }
 
@@ -87,3 +88,14 @@ export interface ProductFilters {
   pageSize?: number
   sort?: 'newest' | 'price_asc' | 'price_desc' | 'featured'
 }
+
+/** GET /catalog/boutiques/{slug} */
+export interface PublicBoutique {
+  id: string
+  storeName: string
+  slug: string
+  approvedAt?: string | null
+  productCount: number
+  isDemo?: boolean
+}
+

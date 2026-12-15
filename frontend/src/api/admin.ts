@@ -9,6 +9,11 @@ export const adminApi = {
     api.post(`/admin/boutiques/${id}/approve`, { notes }),
   suspendBoutique: (id: string, reason: string) =>
     api.post(`/admin/boutiques/${id}/suspend`, { reason }),
+  rejectBoutique: (id: string, reason: string) =>
+    api.post(`/admin/boutiques/${id}/reject`, { reason }),
+  reinstateBoutique: (id: string) => api.post(`/admin/boutiques/${id}/reinstate`),
+  suspendUser: (id: string, reason: string) => api.post(`/admin/users/${id}/suspend`, { reason }),
+  reactivateUser: (id: string) => api.post(`/admin/users/${id}/reactivate`),
   products: (params?: Record<string, unknown>) =>
     api.get<PagedResult<ProductListItem>>('/admin/products', { params }).then((r) => r.data),
   featureProduct: (id: string, featured: boolean) =>

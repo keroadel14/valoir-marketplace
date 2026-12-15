@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Wireless Over-Ear Studio Headphones">
+<defs>
+<linearGradient id="bg51" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34302A"/><stop offset="1" stop-color="#1B1814"/></linearGradient>
+<linearGradient id="m51" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5A504A"/><stop offset=".55" stop-color="#38312D"/><stop offset="1" stop-color="#14110F"/></linearGradient>
+<linearGradient id="d51" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38312D"/><stop offset="1" stop-color="#14110F"/></linearGradient>
+<linearGradient id="g51" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow51" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg51)"/><rect width="600" height="600" fill="url(#glow51)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M150,330 C130,90 470,90 450,330" stroke="url(#d51)" stroke-width="26" fill="none" stroke-linecap="round"/><path d="M150,330 C130,90 470,90 450,330" stroke="url(#g51)" stroke-width="5" fill="none"/>
+<rect x="112" y="300" width="84" height="170" rx="34" fill="url(#m51)"/><rect x="404" y="300" width="84" height="170" rx="34" fill="url(#m51)"/><circle cx="154" cy="385" r="22" fill="url(#g51)"/><circle cx="446" cy="385" r="22" fill="url(#g51)"/></g></svg>

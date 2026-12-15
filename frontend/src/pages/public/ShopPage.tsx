@@ -1,14 +1,13 @@
 import { DemoDataBanner } from '@/components/ui/DemoDataBanner'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { SlidersHorizontal, Sparkles, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { LayoutGrid, List, SlidersHorizontal, X, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { catalogApi } from '@/api/catalog'
 import { ProductCard } from '@/components/product/ProductCard'
 import { FilterSidebar } from '@/components/filters/FilterSidebar'
-import { Spinner } from '@/components/ui/Spinner'
-import { EmptyState } from '@/components/ui/EmptyState'
+import { Skeleton, EmptyBlock } from '@/components/dashboard/ui'
 import { Button } from '@/components/ui/Button'
 import type { ProductFilters } from '@/types'
 
@@ -28,7 +27,7 @@ export function ShopPage() {
   const [params, setParams] = useSearchParams()
   const [mobileFilters, setMobileFilters] = useState(false)
 
-  const initialCat = params.get('category') || undefined
+  const initialCat = params.get('category')?.toLowerCase() || undefined
 
   const [filters, setFilters] = useState<ProductFilters>({
     search: params.get('q') || undefined,
@@ -39,6 +38,15 @@ export function ShopPage() {
     sort: (params.get('sort') as ProductFilters['sort']) || 'newest',
   })
 
+  // The header search / category links change the URL while this page is already mounted.
+  const urlQ = params.get('q') || undefined
+  const urlCat = params.get('category')?.toLowerCase() || undefined
+  const urlSort = (params.get('sort') as ProductFilters['sort']) || undefined
+  useEffect(() => {
+    setFilters((f) => ({ ...f, search: urlQ, category: urlCat ?? f.category, sort: urlSort ?? f.sort, page: 1 }))
+  }, [urlQ, urlCat, urlSort])
+
+  const [view, setView] = useState<'grid' | 'list'>('grid')
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['shop', filters],
     queryFn: () => catalogApi.list(filters),
@@ -99,250 +107,113 @@ export function ShopPage() {
     })
   }
 
+  const sortOptions: [NonNullable<ProductFilters['sort']>, string][] = [
+    ['newest', t.shop.newest], ['featured', t.shop.featured], ['price_asc', t.shop.priceAsc], ['price_desc', t.shop.priceDesc],
+  ]
+  const reset = () => { setFilters({ page: 1, pageSize: 12, sort: 'newest' }); setParams({}) }
+
   return (
-    <div className="bg-[#0B0C0E] text-white min-h-screen">
+    <div>
       {data?.source === 'demo' && <DemoDataBanner />}
-      {/* Editorial Luxury Header - Gold & Elegance */}
-      <section className="relative border-b border-[#D4AF37]/25 bg-gradient-to-b from-[#141519] to-[#0B0C0E] py-14 md:py-20">
-        <div className="container-lux text-center max-w-4xl">
-          <div className="inline-flex items-center gap-2 border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-3.5 py-1 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.25em] text-[#E5C158] mb-5">
-            <Sparkles className="h-3 w-3" />
-            <span>{isAr ? 'كتالوج ٢٠٢٦ الفاخر' : 'VALOIR · HAUTE SÉLECTION'}</span>
-          </div>
 
-          <h1 className="font-display text-4xl sm:text-5xl md:text-6xl uppercase tracking-[0.08em] text-white">
-            {isAr ? 'المجموعة الكاملة' : 'GOLD & ELEGANCE'}
-          </h1>
-
-          <p className="mx-auto mt-4 max-w-2xl text-xs sm:text-sm md:text-base font-light leading-relaxed text-white/70">
-            {isAr
-              ? 'مختارات نادرة من الحرفية الأوروبية الرفيعة والمجوهرات والساعات والأزياء الخالدة.'
-              : 'Our curated collection of timeless craftsmanship, independent ateliers, and pre-eminent luxury.'}
-          </p>
-
-          {/* Quick Category Selection Tabs */}
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
-            {CATEGORY_TABS.map((tab) => {
-              const active = filters.category === tab.key
-              return (
-                <button
-                  key={tab.key || 'all'}
-                  type="button"
-                  onClick={() => handleCategorySelect(tab.key)}
-                  className={`border px-3.5 py-1.5 text-[11px] sm:text-xs uppercase tracking-[0.16em] transition-all duration-300 ${
-                    active
-                      ? 'border-[#D4AF37] bg-[#D4AF37] text-black font-medium shadow-[0_0_15px_rgba(212,175,55,0.3)]'
-                      : 'border-white/15 bg-white/5 text-white/80 hover:border-[#D4AF37]/60 hover:text-white'
-                  }`}
-                >
-                  {isAr ? tab.ar : tab.en}
-                </button>
-              )
-            })}
-          </div>
+      <section className="hero">
+        <div className="container-lux relative py-12 md:py-16">
+          <nav aria-label="Breadcrumb" className="text-on-dark-muted mb-4 flex items-center gap-2 text-xs">
+            <a href="/" className="hover:underline">{t.nav.home}</a><span>›</span><span style={{ color: 'var(--gold-light)' }}>{t.shop.title}</span>
+          </nav>
+          <h1 className="text-on-dark font-display text-4xl font-semibold md:text-5xl">{isAr ? 'تسوّق مجموعتنا' : 'Shop Our Collection'}</h1>
+          <p className="text-on-dark-muted mt-2 text-sm md:text-base">{isAr ? 'جودة عالية وأناقة لا تنتهي.' : 'Premium quality. Timeless style.'}</p>
         </div>
       </section>
 
-      {/* Main Catalog Section */}
-      <div className="container-lux py-10 md:py-14">
-        {/* Top Control Bar: Results count, Filters trigger, Sort */}
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.22em] text-[#E5C158]">
-              {data ? `${data.totalCount} ${isAr ? 'قطعة استثنائية' : 'TIMELESS CREATIONS'}` : '...'}
-            </p>
+      <div className="container-lux mt-8 grid gap-8 lg:grid-cols-[260px_1fr]">
+        <div className="card hidden h-fit p-5 lg:sticky lg:top-24 lg:block"><FilterSidebar filters={filters} onChange={setFilters} /></div>
+
+        <div className="min-w-0">
+          {/* Category tabs */}
+          <div className="-mx-1 mb-5 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label={t.shop.category}>
+            {CATEGORY_TABS.map((tab) => {
+              const on = (filters.category ?? undefined) === tab.key
+              return (
+                <button key={tab.en} type="button" role="tab" aria-selected={on} className={`chip shrink-0 ${on ? 'is-active' : ''}`} onClick={() => handleCategorySelect(tab.key)}>{isAr ? tab.ar : tab.en}</button>
+              )
+            })}
           </div>
 
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              className="lg:hidden border-white/20 bg-white/5 text-xs uppercase tracking-[0.15em] text-white hover:border-[#D4AF37]"
-              onClick={() => setMobileFilters(true)}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 me-1.5 text-[#E5C158]" />
-              {t.shop?.filters || (isAr ? 'التصفية' : 'Filters')}
-            </Button>
-
+          {/* Toolbar */}
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm font-semibold" aria-live="polite">{data ? `${data.totalCount} ${isAr ? 'منتج' : 'Products'}` : '…'}</p>
             <div className="flex items-center gap-2">
-              <span className="hidden sm:inline text-[11px] uppercase tracking-[0.15em] text-white/50">
-                {isAr ? 'الترتيب:' : 'Sort:'}
-              </span>
-              <select
-                className="border border-white/15 bg-[#121316] px-3 py-1.5 text-xs text-white focus:border-[#D4AF37] focus:outline-none"
-                value={filters.sort}
-                onChange={(e) =>
-                  setFilters({ ...filters, sort: e.target.value as ProductFilters['sort'], page: 1 })
-                }
-              >
-                <option value="newest">{isAr ? 'الأحدث أولاً' : 'Newest Editions'}</option>
-                <option value="featured">{isAr ? 'المختارات المميزة' : 'Featured Pieces'}</option>
-                <option value="price_asc">{isAr ? 'السعر: من الأقل' : 'Price: Low to High'}</option>
-                <option value="price_desc">{isAr ? 'السعر: من الأعلى' : 'Price: High to Low'}</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Active Filter Chips */}
-        {activeChips.length > 0 && (
-          <div className="mb-8 flex flex-wrap items-center gap-2">
-            <span className="text-[10px] uppercase tracking-widest text-white/50 me-1">
-              {isAr ? 'الفلاتر:' : 'Active:'}
-            </span>
-            {activeChips.map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                onClick={c.clear}
-                className="group inline-flex items-center gap-1.5 border border-[#D4AF37]/40 bg-[#16171B] px-3 py-1 text-[11px] tracking-wider text-white transition hover:border-red-400/80 hover:text-red-300"
-              >
-                <span>{c.label}</span>
-                <X className="h-3 w-3 text-[#E5C158] group-hover:text-red-400" />
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => {
-                setFilters({ page: 1, pageSize: 12, sort: 'newest' })
-                setParams({})
-              }}
-              className="text-[10px] uppercase tracking-[0.18em] text-[#E5C158] hover:underline ms-2"
-            >
-              {isAr ? 'مسح الكل' : 'Clear all'}
-            </button>
-          </div>
-        )}
-
-        {/* Catalog Grid with Sidebar */}
-        <div className="grid gap-10 lg:grid-cols-[260px_1fr]">
-          <aside className="hidden lg:block sticky top-28 self-start border border-white/10 bg-[#121316] p-5">
-            <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
-              <span className="font-display text-xs uppercase tracking-[0.2em] text-[#E5C158]">
-                {isAr ? 'تصفية المنتجات' : 'REFINE SELECTION'}
-              </span>
-            </div>
-            <FilterSidebar filters={filters} onChange={setFilters} />
-          </aside>
-
-          <div>
-            {isLoading && (
-              <div className="flex flex-col items-center justify-center py-28 text-center">
-                <Spinner />
-                <p className="mt-4 font-display text-xs uppercase tracking-[0.25em] text-[#E5C158]">
-                  {isAr ? 'جارٍ تحميل المجموعة…' : 'Loading Valoir Collection…'}
-                </p>
-              </div>
-            )}
-
-            {isError && (
-              <div className="border border-white/10 bg-[#121316] p-10 text-center">
-                <EmptyState
-                  title={t.common?.error || (isAr ? 'تعذر تحميل المنتجات' : 'Unable to load products')}
-                  hint={t.common?.retry || (isAr ? 'يرجى إعادة المحاولة' : 'Please retry')}
-                />
-                <Button
-                  variant="outline"
-                  className="mt-4 border-[#D4AF37]/50 text-[#E5C158]"
-                  onClick={() => refetch()}
-                >
-                  {t.common?.retry || 'Retry'}
-                </Button>
-              </div>
-            )}
-
-            {data && data.items.length === 0 && (
-              <div className="border border-white/10 bg-[#121316] p-12 text-center">
-                <p className="font-display text-xl text-white">
-                  {isAr ? 'لا توجد قطع مطابقة للبحث' : 'No pieces match your selection'}
-                </p>
-                <p className="mt-2 text-xs text-white/60">
-                  {isAr ? 'جرب تغيير خيارات التصفية أو الفئة' : 'Try clearing filters to explore all creations.'}
-                </p>
-                <Button
-                  className="mt-6 border border-[#D4AF37] bg-[#D4AF37] text-black text-xs uppercase tracking-widest font-medium hover:bg-[#E5C158]"
-                  onClick={() => {
-                    setFilters({ page: 1, pageSize: 12, sort: 'newest' })
-                    setParams({})
-                  }}
-                >
-                  {isAr ? 'عرض كل القطع' : 'EXPLORE ALL PIECES'}
-                </Button>
-              </div>
-            )}
-
-            {data && data.items.length > 0 && (
-              <div className="grid grid-cols-2 gap-3.5 sm:gap-6 md:grid-cols-3 xl:grid-cols-4">
-                {data.items.map((p) => (
-                  <ProductCard key={p.id} product={p} />
+              <button type="button" className="btn-outline px-4 py-2 text-[13px] lg:hidden" onClick={() => setMobileFilters(true)}><SlidersHorizontal className="h-4 w-4" />{t.shop.filters}</button>
+              <label className="flex items-center gap-2 text-[13px]">
+                <span className="hidden sm:inline" style={{ color: 'var(--muted)' }}>{t.shop.sort}:</span>
+                <select className="input !w-auto !rounded-full !py-2 text-[13px]" value={filters.sort} aria-label={t.shop.sort}
+                  onChange={(e) => setFilters({ ...filters, sort: e.target.value as ProductFilters['sort'], page: 1 })}>
+                  {sortOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+              </label>
+              <div className="hidden overflow-hidden rounded-full border sm:flex" style={{ borderColor: 'var(--border)' }} role="group" aria-label={isAr ? 'طريقة العرض' : 'View'}>
+                {([['grid', LayoutGrid], ['list', List]] as const).map(([k, Icon]) => (
+                  <button key={k} type="button" aria-pressed={view === k} aria-label={k} onClick={() => setView(k)} className="grid h-9 w-10 place-items-center transition"
+                    style={view === k ? { background: 'var(--gold-gradient)', color: 'var(--on-gold)' } : { color: 'var(--muted)' }}><Icon className="h-4 w-4" /></button>
                 ))}
               </div>
-            )}
-
-            {/* Pagination matching Gold & Elegance */}
-            {data && data.totalPages > 1 && (
-              <div className="mt-14 flex items-center justify-center gap-3 border-t border-white/10 pt-8">
-                <button
-                  type="button"
-                  disabled={filters.page === 1}
-                  onClick={() => {
-                    setFilters((f) => ({ ...f, page: Math.max(1, (f.page ?? 1) - 1) }))
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
-                  }}
-                  className="inline-flex items-center gap-1.5 border border-white/20 bg-[#121316] px-4 py-2 text-xs uppercase tracking-widest text-white transition hover:border-[#D4AF37] hover:text-[#E5C158] disabled:opacity-30 disabled:pointer-events-none"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5 rtl:rotate-180" />
-                  <span>{isAr ? 'السابق' : 'PREV'}</span>
-                </button>
-
-                <div className="border border-[#D4AF37]/40 bg-[#16171B] px-4 py-2 font-display text-xs tracking-[0.2em] text-[#E5C158]">
-                  {data.page} / {data.totalPages}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={data.page >= data.totalPages}
-                  onClick={() => {
-                    setFilters((f) => ({ ...f, page: (f.page ?? 1) + 1 }))
-                    window.scrollTo({ top: 0, behavior: 'smooth' })
-                  }}
-                  className="inline-flex items-center gap-1.5 border border-white/20 bg-[#121316] px-4 py-2 text-xs uppercase tracking-widest text-white transition hover:border-[#D4AF37] hover:text-[#E5C158] disabled:opacity-30 disabled:pointer-events-none"
-                >
-                  <span>{isAr ? 'التالي' : 'NEXT'}</span>
-                  <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
-                </button>
-              </div>
-            )}
+            </div>
           </div>
+
+          {activeChips.length > 0 && (
+            <div className="mb-5 flex flex-wrap items-center gap-2">
+              {activeChips.map((c) => (
+                <button key={c.key} type="button" onClick={c.clear} className="chip is-active">{c.label}<X className="h-3 w-3" /></button>
+              ))}
+              <button type="button" className="text-xs font-semibold" style={{ color: 'var(--accent-strong)' }} onClick={reset}>{t.shop.clearAll}</button>
+            </div>
+          )}
+
+          {isLoading && (
+            <div className="grid grid-cols-2 gap-4 sm:gap-5 md:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="aspect-[4/5] w-full !rounded-[18px]" />)}
+            </div>
+          )}
+
+          {isError && (
+            <EmptyBlock title={isAr ? 'تعذّر تحميل المنتجات' : 'We could not load the products'} text={isAr ? 'حدث خطأ أثناء الاتصال بالخادم.' : 'Something went wrong while contacting the server.'}
+              action={<Button onClick={() => refetch()}>{isAr ? 'إعادة المحاولة' : 'Try again'}</Button>} />
+          )}
+
+          {data && data.items.length === 0 && (
+            <EmptyBlock title={t.shop.noResults} text={isAr ? 'جرّب تغيير الفلاتر أو البحث.' : 'Try changing the filters or the search.'}
+              action={<Button variant="outline" onClick={reset}>{t.shop.clearAll}</Button>} />
+          )}
+
+          {data && data.items.length > 0 && (
+            <div className={view === 'grid' ? 'grid grid-cols-2 gap-4 sm:gap-5 md:grid-cols-3' : 'grid grid-cols-1 gap-4 sm:grid-cols-2'}>
+              {data.items.map((p) => <ProductCard key={p.id} product={p} />)}
+            </div>
+          )}
+
+          {data && data.totalPages > 1 && (
+            <div className="mt-10 flex items-center justify-center gap-3">
+              <button type="button" className="tb-btn" disabled={filters.page === 1} aria-label={isAr ? 'السابق' : 'Previous page'}
+                onClick={() => setFilters((f) => ({ ...f, page: Math.max(1, (f.page ?? 1) - 1) }))}>{isAr ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button>
+              <span className="text-sm font-semibold">{data.page} / {data.totalPages}</span>
+              <button type="button" className="tb-btn" disabled={data.page >= data.totalPages} aria-label={isAr ? 'التالي' : 'Next page'}
+                onClick={() => setFilters((f) => ({ ...f, page: (f.page ?? 1) + 1 }))}>{isAr ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Mobile Filters Drawer */}
       {mobileFilters && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div
-            className="absolute inset-0 bg-black/80 backdrop-blur-sm"
-            onClick={() => setMobileFilters(false)}
-          />
-          <div className="absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto border-t border-[#D4AF37]/40 bg-[#121316] p-6 text-white">
-            <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
-              <span className="font-display text-sm uppercase tracking-widest text-[#E5C158]">
-                {t.shop?.filters || (isAr ? 'تصفية المنتجات' : 'FILTERS')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setMobileFilters(false)}
-                className="text-white/60 hover:text-white"
-              >
-                <X className="h-5 w-5" />
-              </button>
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label={t.shop.filters}>
+          <div className="absolute inset-0 bg-black/55" onClick={() => setMobileFilters(false)} />
+          <div className="absolute inset-y-0 end-0 flex w-[88vw] max-w-sm flex-col shadow-elev" style={{ background: 'var(--surface)' }}>
+            <div className="flex items-center justify-between border-b p-4" style={{ borderColor: 'var(--border)' }}>
+              <span className="font-display text-lg font-semibold">{t.shop.filters}</span>
+              <button type="button" className="tb-btn" onClick={() => setMobileFilters(false)} aria-label={isAr ? 'إغلاق' : 'Close'}><X className="h-4 w-4" /></button>
             </div>
-            <FilterSidebar filters={filters} onChange={(f) => setFilters(f)} />
-            <Button
-              className="mt-6 w-full border border-[#D4AF37] bg-[#D4AF37] text-black text-xs uppercase tracking-widest font-medium hover:bg-[#E5C158]"
-              onClick={() => setMobileFilters(false)}
-            >
-              {t.shop?.apply || (isAr ? 'تطبيق الفلاتر' : 'APPLY FILTERS')}
-            </Button>
+            <div className="flex-1 overflow-y-auto p-5"><FilterSidebar filters={filters} onChange={(f) => setFilters(f)} /></div>
+            <div className="border-t p-4" style={{ borderColor: 'var(--border)' }}><Button className="w-full" onClick={() => setMobileFilters(false)}>{t.shop.apply}</Button></div>
           </div>
         </div>
       )}

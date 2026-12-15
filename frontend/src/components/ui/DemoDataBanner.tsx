@@ -7,7 +7,8 @@ export function DemoDataBanner() {
     <div
       role="status"
       data-testid="demo-data-banner"
-      className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-center text-xs text-amber-400"
+      className="border-b px-4 py-2 text-center text-xs font-medium"
+      style={{ borderColor: 'color-mix(in srgb, var(--warning) 40%, transparent)', background: 'color-mix(in srgb, var(--warning) 14%, var(--bg))', color: 'var(--accent-strong)' }}
     >
       {lang === 'ar'
         ? 'بيانات تجريبية: تعذّر الاتصال بالخادم، والمنتجات المعروضة نماذج غير حقيقية ولا يمكن شراؤها.'

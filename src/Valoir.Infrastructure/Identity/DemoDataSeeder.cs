@@ -192,6 +192,18 @@ public static class DemoDataSeeder
         // ── Notifications ────────────────────────────────────────────────
         await SeedNotificationsAsync(db, buyerUsers, logger);
 
+        // ── Large catalogue, more boutiques / buyers, 90 days of orders, reviews, follows ──
+        // The extra demo data is a convenience: if anything in it fails, the API must still start with the base demo data.
+        try
+        {
+            await DemoCatalogSeeder.SeedAsync(db, userManager, password, adminId, logger);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Extended demo data could not be seeded; continuing with the base demo data.");
+            db.ChangeTracker.Clear();
+        }
+
         logger.LogInformation(
             "Demo seed complete. Sellers={S} Buyers={B} Products={P} Orders={O} Reviews={R} Notifications={N}",
             Sellers.Length, Buyers.Length,
@@ -201,7 +213,7 @@ public static class DemoDataSeeder
             await db.UserNotifications.CountAsync(n => n.Type.StartsWith("demo.")));
     }
 
-    private static async Task<ApplicationUser> EnsureUserAsync(
+    internal static async Task<ApplicationUser> EnsureUserAsync(
         UserManager<ApplicationUser> userManager,
         string email,
         string fullName,

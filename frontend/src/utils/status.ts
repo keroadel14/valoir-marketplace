@@ -8,6 +8,8 @@ const STATUS_LABELS: Record<string, { en: string; ar: string }> = {
   draft: { en: 'Draft', ar: 'مسودة' },
   unlisted: { en: 'Unlisted', ar: 'غير مدرج' },
   paid: { en: 'Paid', ar: 'مدفوع' },
+  pendingpayment: { en: 'Pending payment', ar: 'بانتظار الدفع' },
+  pendingreview: { en: 'Pending review', ar: 'قيد المراجعة' },
   processing: { en: 'Processing', ar: 'قيد التجهيز' },
   shipped: { en: 'Shipped', ar: 'تم الشحن' },
   delivered: { en: 'Delivered', ar: 'تم التسليم' },

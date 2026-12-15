@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Strappy Leather Sandal in Gold Leaf">
+<defs>
+<linearGradient id="bg25" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3E6DF"/><stop offset="1" stop-color="#E4CEC3"/></linearGradient>
+<linearGradient id="m25" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C6B8A9"/><stop offset=".55" stop-color="#A08F7E"/><stop offset="1" stop-color="#76675B"/></linearGradient>
+<linearGradient id="d25" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A08F7E"/><stop offset="1" stop-color="#76675B"/></linearGradient>
+<linearGradient id="g25" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow25" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg25)"/><rect width="600" height="600" fill="url(#glow25)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M118,392 C168,346 238,330 296,356 L424,418 C482,446 484,470 436,472 L168,472 C128,466 96,430 118,392Z" fill="url(#m25)"/>
+<path d="M118,392 C150,400 176,420 196,472 L130,472 C108,440 104,410 118,392Z" fill="url(#d25)"/><path d="M122,472 L440,472 L440,484 L122,484Z" fill="url(#g25)"/>
+<path d="M470,468 L520,470 L508,512 L486,512Z" fill="url(#d25)"/></g></svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Ankle Boot with Angular Block Heel">
+<defs>
+<linearGradient id="bg28" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F5ECDD"/><stop offset="1" stop-color="#E9D9BF"/></linearGradient>
+<linearGradient id="m28" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDBB92"/><stop offset=".55" stop-color="#B98A5B"/><stop offset="1" stop-color="#8A5F36"/></linearGradient>
+<linearGradient id="d28" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B98A5B"/><stop offset="1" stop-color="#8A5F36"/></linearGradient>
+<linearGradient id="g28" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow28" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg28)"/><rect width="600" height="600" fill="url(#glow28)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M196,108 L350,108 L354,330 C420,350 484,386 496,438 C502,468 488,486 460,486 L170,486 C150,486 140,468 144,446Z" fill="url(#m28)"/>
+<path d="M144,446 L496,446 L496,488 L148,488Z" fill="url(#d28)"/><rect x="196" y="108" width="158" height="30" fill="url(#d28)"/><path d="M214,180 L338,180 M214,230 L338,230" stroke="url(#g28)" stroke-width="6" stroke-linecap="round"/></g></svg>

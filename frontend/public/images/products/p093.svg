@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Exfoliating Volcanic Pumice Body Scrub">
+<defs>
+<linearGradient id="bg93" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F4E9D2"/><stop offset="1" stop-color="#E7D3A9"/></linearGradient>
+<linearGradient id="m93" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6483A8"/><stop offset=".55" stop-color="#34486A"/><stop offset="1" stop-color="#1E2C44"/></linearGradient>
+<linearGradient id="d93" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34486A"/><stop offset="1" stop-color="#1E2C44"/></linearGradient>
+<linearGradient id="g93" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow93" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg93)"/><rect width="600" height="600" fill="url(#glow93)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><rect x="176" y="190" width="248" height="80" rx="14" fill="url(#g93)"/><rect x="190" y="270" width="220" height="236" rx="26" fill="url(#m93)"/>
+<rect x="230" y="330" width="140" height="100" rx="8" fill="#FBF5E8"/><path d="M250,364 L350,364 M250,392 L330,392" stroke="url(#g93)" stroke-width="5"/></g></svg>

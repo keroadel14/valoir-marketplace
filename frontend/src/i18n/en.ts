@@ -99,7 +99,7 @@ export const en = {
   legal: {
     privacy: 'Privacy Policy', terms: 'Terms & Conditions', shipping: 'Shipping Policy',
     returns: 'Returns & Refunds', cookies: 'Cookie Policy', about: 'About VALOIR',
-    contact: 'Contact', faq: 'FAQ', draft: 'Draft pending legal review',
+    contact: 'Contact', faq: 'FAQ',
   },
   directory: {
     curated: 'Curated independent maisons',

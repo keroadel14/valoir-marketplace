@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Grained Leather Camera Bag">
+<defs>
+<linearGradient id="bg47" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34302A"/><stop offset="1" stop-color="#1B1814"/></linearGradient>
+<linearGradient id="m47" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EFCBC3"/><stop offset=".55" stop-color="#D9A9A0"/><stop offset="1" stop-color="#B27D74"/></linearGradient>
+<linearGradient id="d47" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9A9A0"/><stop offset="1" stop-color="#B27D74"/></linearGradient>
+<linearGradient id="g47" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow47" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg47)"/><rect width="600" height="600" fill="url(#glow47)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M170,210 C190,70 410,70 430,210" stroke="url(#d47)" stroke-width="16" fill="none" stroke-linecap="round"/>
+<rect x="136" y="210" width="328" height="230" rx="34" fill="url(#m47)"/><path d="M136,262 C136,238 156,226 178,226 L422,226 C444,226 464,238 464,262 L300,336 Z" fill="url(#d47)"/>
+<circle cx="300" cy="332" r="20" fill="url(#g47)"/><circle cx="300" cy="332" r="8" fill="url(#d47)"/></g></svg>

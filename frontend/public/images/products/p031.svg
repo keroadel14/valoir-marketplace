@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Retro Runner in Suede &amp; Mesh">
+<defs>
+<linearGradient id="bg31" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EAEEE8"/><stop offset="1" stop-color="#D6DDD1"/></linearGradient>
+<linearGradient id="m31" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C6B8A9"/><stop offset=".55" stop-color="#A08F7E"/><stop offset="1" stop-color="#76675B"/></linearGradient>
+<linearGradient id="d31" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A08F7E"/><stop offset="1" stop-color="#76675B"/></linearGradient>
+<linearGradient id="g31" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow31" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg31)"/><rect width="600" height="600" fill="url(#glow31)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M96,420 C130,360 200,352 262,380 L330,408 C390,414 460,428 496,452 C512,470 500,482 478,482 L124,482 C92,478 80,444 96,420Z" fill="url(#m31)"/>
+<path d="M96,468 L500,468 L500,492 L100,492Z" fill="#F7F1E5"/><path d="M262,380 L330,408 L296,424 L240,398Z" fill="url(#g31)"/><path d="M120,438 C190,420 330,430 470,458" stroke="#ffffff66" stroke-width="5" fill="none"/></g></svg>

@@ -38,6 +38,15 @@ _Last reviewed against the code in this repository (frontend typecheck, tests an
 | 12 | **No returns/refund-request endpoint** | **Account → Returns** is an honest "not available yet" page | Return request entity + buyer/seller/admin endpoints, refund via Stripe |
 | 10 | **Wishlist is local only** (`stores/wishlist.ts`, localStorage); the backend has no wishlist endpoint | Lost on another device/browser | Add `GET/POST/DELETE /buyer/wishlist`, then sync on login |
 
+## Redesign notes (UI that depends on missing API data)
+- Dashboard KPIs that need data the API does not return (visitors, conversion rate, store rating, loyalty points, revenue time series for admin) are **not shown** rather than faked.
+- Buyer **Notifications** use `GET /buyer/notifications`, `POST /buyer/notifications/{id}/read` and `/read-all`.
+- **Public boutique page** `/sellers/:slug` uses `GET /catalog/boutiques/{slug}` and `GET /catalog/products?boutiqueSlug=`. The boutique directory `/sellers` is derived from the newest 100 published products (there is no "list boutiques" endpoint); `/brands` redirects to it.
+- **Categories**: the API has no categories, so the storefront infers one from the product title (`src/utils/category.ts`). A category filter reads up to 100 products and filters them in the browser. A real `category` on products would replace this.
+- **Built on new backend endpoints** (no database migration): `POST /auth/forgot-password` and `/auth/reset-password`, `GET /auth/providers` and `POST /auth/external/{google|facebook}`, `GET /seller/stats` (store rating and best sellers from reviews and paid orders) and `GET /buyer/loyalty` (1 point per 10 spent; Bronze / Silver from 500 / Gold from 2,000). Follow/unfollow state uses the existing `GET /buyer/follows`.
+- **Still not built**: visitor counts and conversion rate (they need a page-view table, i.e. an EF Core migration: add an entity, run `dotnet ef migrations add`, then a `POST /catalog/products/{slug}/view` endpoint and aggregate it in `/seller/stats`); a reviews/ratings submission UI; product photo upload (needs file storage plus a `ProductImage` migration; for now photos are static files, see `docs/DEMO_ACCOUNTS.md`).
+- Legal pages are complete and state that VALOIR is a demonstration; the Contact page shows an email only when `VITE_CONTACT_EMAIL` is set (see `frontend/.env.example`).
+
 ## Demo fallback
 When the catalog API is unreachable (network error / 5xx) the UI shows built-in sample products. A **"Demo data" banner** is now displayed on Home, Shop and Product pages in that case, so it can never be mistaken for production data. Demo items cannot be purchased.
 

@@ -13,6 +13,11 @@ public class BuyerController : ControllerBase
     private readonly ISender _mediator;
     public BuyerController(ISender mediator) => _mediator = mediator;
 
+    // ── Loyalty ────────────────────────────────────────────────────────
+    [HttpGet("loyalty")]
+    public async Task<IActionResult> Loyalty(CancellationToken ct)
+        => Ok(await _mediator.Send(new GetLoyaltyQuery(), ct));
+
     // ── Addresses ──────────────────────────────────────────────────────
     [HttpGet("addresses")]
     public async Task<IActionResult> ListAddresses(CancellationToken ct)

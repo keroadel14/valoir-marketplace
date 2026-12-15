@@ -77,7 +77,17 @@ export interface BuyerOrderDetail {
   vendorOrders: BuyerVendorOrder[]
 }
 
+/** GET /buyer/loyalty — 1 point per 10 spent on paid orders. */
+export interface LoyaltyDto {
+  points: number
+  tier: 'Bronze' | 'Silver' | 'Gold'
+  totalSpent: number
+  nextTier: string | null
+  nextTierAt: number | null
+}
+
 export const buyerApi = {
+  loyalty: () => api.get<LoyaltyDto>('/buyer/loyalty').then((r) => r.data),
   listAddresses: () => api.get<Address[]>('/buyer/addresses').then((r) => r.data),
   createAddress: (body: Omit<Address, 'id'>) =>
     api.post<{ id: string }>('/buyer/addresses', body).then((r) => r.data),

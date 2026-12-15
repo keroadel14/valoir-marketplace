@@ -176,6 +176,15 @@ builder.Services.AddScoped<IAdminAuditService, AdminAuditService>();
 builder.Services.AddScoped<IStripeConnectService, StripeConnectService>();
 builder.Services.AddScoped<IInventoryReservationService, RedisInventoryReservationService>();
 builder.Services.AddSingleton<ITokenService, JwtTokenService>();
+
+// Password-reset e-mail: SMTP when Email:Smtp:Host is set, otherwise a logging sender (full message logged in Development only).
+if (!string.IsNullOrWhiteSpace(builder.Configuration["Email:Smtp:Host"]))
+    builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+else
+    builder.Services.AddSingleton<IEmailSender, LoggingEmailSender>();
+
+// Google / Facebook sign-in (active only when Auth:Google:ClientId / Auth:Facebook:* are configured).
+builder.Services.AddHttpClient<IExternalIdentityVerifier, ExternalIdentityVerifier>(c => c.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddHostedService<OutboxProcessor>();
 builder.Services.AddHostedService<ExpiredOrderReaper>();
 builder.Services.AddSingleton<IRealtimeNotifier, Valoir.WebApi.Services.SignalRRealtimeNotifier>();

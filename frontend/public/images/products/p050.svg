@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Executive Travel Suitcase 30L">
+<defs>
+<linearGradient id="bg50" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F5ECDD"/><stop offset="1" stop-color="#E9D9BF"/></linearGradient>
+<linearGradient id="m50" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EFCBC3"/><stop offset=".55" stop-color="#D9A9A0"/><stop offset="1" stop-color="#B27D74"/></linearGradient>
+<linearGradient id="d50" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9A9A0"/><stop offset="1" stop-color="#B27D74"/></linearGradient>
+<linearGradient id="g50" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow50" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg50)"/><rect width="600" height="600" fill="url(#glow50)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M246,150 L246,110 C246,96 256,88 270,88 L330,88 C344,88 354,96 354,110 L354,150" stroke="url(#d50)" stroke-width="12" fill="none"/>
+<rect x="170" y="150" width="260" height="330" rx="26" fill="url(#m50)"/><path d="M214,160 L214,470 M258,160 L258,470 M300,160 L300,470 M342,160 L342,470 M386,160 L386,470" stroke="#00000020" stroke-width="5"/>
+<rect x="276" y="300" width="48" height="26" rx="6" fill="url(#g50)"/><circle cx="214" cy="500" r="14" fill="url(#d50)"/><circle cx="386" cy="500" r="14" fill="url(#d50)"/></g></svg>

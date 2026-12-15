@@ -21,12 +21,12 @@
 ## Frontend verification (latest)
 
 - `npm run typecheck`: clean
-- `npm test`: 48 tests passing (seller dashboard/orders/products, buyer cart/checkout/orders/addresses, route guards, API error/empty/fallback states)
+- `npm test`: 113 tests passing (dashboards, tables, dialogs, buyer journey, boutique pages, category filter, legal/About content, i18n parity)
 - `npm run build`: succeeds
 
 ## Backend verification
 
-- The backend changes nothing in this iteration, but **build, unit and integration tests must be re-run locally** (`dotnet build`, `dotnet test`; integration tests need Docker). They were not executed in the environment used for the frontend work.
+- Verified locally by the project owner: `dotnet build -c Release` 0 warnings / 0 errors, 33 unit tests and 66 integration tests passing. Integration tests skip silently when Docker is not running, so re-run with `VALOIR_REQUIRE_DOCKER=1` to be sure they executed against PostgreSQL.
 
 ## Additional known limitations
 
@@ -52,7 +52,17 @@ Confirmed by reading the code (not by running it):
 Frontend items 8 and 9 of that review (fake product-create success, swallowed ship failure) are fixed.
 | P1 (frontend, fixed) | Product page showed hardcoded sizes/colours and always added the first variant; options now come from the API variants, the exact colour+size SKU is added, `priceOverride` and stock are respected | `ProductPage.tsx` |
 
-\* **Fixed in code, not yet built or run.** These changes were written without a compiler (syntax-checked only). Run `dotnet build` and `dotnet test` (integration tests need Docker). New tests: `OrderExpiryAndLatePaymentTests`, `CheckoutAtomicityTests` (integration) and `PlatformCurrencyTests` (unit).
+\* **Fixed in code; build and tests pass locally.** Run the integration tests with Docker available to execute the new ones against PostgreSQL. New tests: `OrderExpiryAndLatePaymentTests`, `CheckoutAtomicityTests` (integration) and `PlatformCurrencyTests` (unit).
 
 Still open: server-side shipping amount, email verification, Stripe live mode (6 `NotImplementedException`), and a card-entry step in the frontend. Note: `StripeConnectService.CreateRefundAsync` is a mock until live Stripe is implemented, so queued refunds are only simulated in mock mode.
+
+## Frontend redesign (Ivory + Charcoal + Champagne Gold)
+- Design system, storefront (home, shop, product), auth, buyer, seller and admin dashboards redesigned; light/dark and EN/AR (RTL) on every page; responsive down to 360px.
+- Verified: `npm run typecheck` clean, `npm test` 84 passing, `npm run build` OK (main bundle < 500 kB; admin and seller code-split), plus a real-browser pass over every route (176 page loads in light/dark × EN/AR: 0 JS errors, correct `dir`, no horizontal overflow, also at 390px) and 17 interaction checks.
+- See `docs/DESIGN_SYSTEM.md`.
+- Fixed on the way: `getProductDisplay` replaced any real product whose slug contained a number with an unrelated curated item (title, description, photo); category filters did nothing; the catalogue showed real trademarks (Hermès, Chanel, Cartier…) with hot-linked photos. Now: only `demo-*` slugs use curated copy, categories filter, all brands are fictional and all images are local.
+
+## Latest additions (need `dotnet build` + `dotnet test` on your machine)
+- Backend: password reset, Google/Facebook sign-in (configuration-gated, no new packages), seller stats, buyer loyalty, expanded Development seed (17 boutiques, ~680 products, 50 buyers, ~230 orders over 90 days, reviews, follows). New tests: `AuthExtrasTests` (integration), `LoyaltyRulesTests` (unit). These were written without a compiler (syntax-checked only).
+- Frontend: forgot/reset password pages, social buttons, Follow button, loyalty card, rating and best sellers on the seller overview, demo-accounts helper, optional real photos.
 

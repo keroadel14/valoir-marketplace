@@ -25,6 +25,17 @@ x-api-environment: &api-environment
   VALOIR_TRUST_ALL_PROXIES: ${VALOIR_TRUST_ALL_PROXIES:-false}
   Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
   Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
+  # Password-reset e-mail (leave Email__Smtp__Host empty to only log the message in Development)
+  App__FrontendUrl: ${APP_FRONTEND_URL:-}
+  Email__Smtp__Host: ${EMAIL_SMTP_HOST:-}
+  Email__Smtp__Port: ${EMAIL_SMTP_PORT:-587}
+  Email__Smtp__User: ${EMAIL_SMTP_USER:-}
+  Email__Smtp__Password: ${EMAIL_SMTP_PASSWORD:-}
+  Email__Smtp__From: ${EMAIL_SMTP_FROM:-}
+  # Optional external sign-in (buttons appear only when configured)
+  Auth__Google__ClientId: ${GOOGLE_CLIENT_ID:-}
+  Auth__Facebook__AppId: ${FACEBOOK_APP_ID:-}
+  Auth__Facebook__AppSecret: ${FACEBOOK_APP_SECRET:-}
 
 services:
   postgres:

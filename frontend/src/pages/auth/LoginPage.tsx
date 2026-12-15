@@ -1,18 +1,23 @@
 import { FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { AlertCircle, Eye, EyeOff } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { authApi } from '@/api/auth'
 import { getErrorMessage } from '@/api/client'
 import { useAuth } from '@/stores/auth'
 import { Button } from '@/components/ui/Button'
-import { Input } from '@/components/ui/Input'
+import { AuthShell } from './AuthShell'
+import { SocialLogin } from '@/components/auth/SocialLogin'
+import { DemoAccounts } from '@/components/auth/DemoAccounts'
 
 export function LoginPage() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const ar = lang === 'ar'
   const setAuth = useAuth((s) => s.setAuth)
   const nav = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [show, setShow] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -34,25 +39,44 @@ export function LoginPage() {
   }
 
   return (
-    <div className="container-lux auth-page flex min-h-[76vh] items-center justify-center py-12 sm:py-16">
-      <form onSubmit={onSubmit} className="card auth-card w-full max-w-md space-y-5 p-7 sm:p-9">
-        <h1 className="font-display text-3xl">{t.auth.login}</h1>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+    <AuthShell
+      title={ar ? 'مرحباً بعودتك' : 'Welcome back'}
+      subtitle={ar ? 'سجّل الدخول لمتابعة رحلتك.' : 'Sign in to continue your journey.'}
+      panelTitle={ar ? 'أهلاً بك في فالوار' : 'Welcome back to VALOIR'}
+      panelText={ar ? 'تابع طلباتك، وأدر متجرك، واكتشف أحدث القطع من البوتيكات المستقلة.' : 'Track your orders, manage your store and discover new pieces from independent boutiques.'}
+    >
+      <form onSubmit={onSubmit} className="space-y-5" noValidate={false}>
+        {error && (
+          <div role="alert" className="flex items-start gap-2 rounded-xl border p-3 text-sm" style={{ borderColor: 'color-mix(in srgb, var(--danger) 40%, transparent)', background: 'color-mix(in srgb, var(--danger) 10%, transparent)', color: 'var(--danger)' }}>
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{error}</span>
+          </div>
+        )}
         <div>
-          <label className="mb-1 block text-xs uppercase tracking-wider">{t.auth.email}</label>
-          <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <label htmlFor="login-email" className="mb-1.5 block text-xs font-bold uppercase tracking-wider">{t.auth.email}</label>
+          <input id="login-email" className="input" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </div>
         <div>
-          <label className="mb-1 block text-xs uppercase tracking-wider">{t.auth.password}</label>
-          <Input type="password" required minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <div className="mb-1.5 flex items-center justify-between">
+            <label htmlFor="login-password" className="block text-xs font-bold uppercase tracking-wider">{t.auth.password}</label>
+            <Link to="/forgot-password" className="text-xs font-semibold" style={{ color: 'var(--accent-strong)' }}>{ar ? 'نسيت كلمة المرور؟' : 'Forgot password?'}</Link>
+          </div>
+          <div className="relative">
+            <input id="login-password" className="input !pe-11" type={show ? 'text' : 'password'} required minLength={12} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <button type="button" onClick={() => setShow((v) => !v)} className="absolute end-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg" style={{ color: 'var(--muted)' }}
+              aria-label={show ? (ar ? 'إخفاء كلمة المرور' : 'Hide password') : (ar ? 'إظهار كلمة المرور' : 'Show password')} aria-pressed={show}>
+              {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
-        <Button type="submit" className="w-full" disabled={loading}>{t.auth.login}</Button>
-        <p className="text-center text-sm text-[var(--muted)]">
-          {t.auth.noAccount} <Link className="text-champagne" to="/register">{t.nav.register}</Link>
+        <Button type="submit" className="w-full" disabled={loading}>{loading ? '…' : t.auth.login}</Button>
+        <SocialLogin onError={setError} />
+        <p className="text-center text-sm" style={{ color: 'var(--muted)' }}>
+          {t.auth.noAccount} <Link className="font-semibold" style={{ color: 'var(--accent-strong)' }} to="/register">{t.nav.register}</Link>
           {' · '}
-          <Link className="text-champagne" to="/register/seller">{t.nav.sellerLogin}</Link>
+          <Link className="font-semibold" style={{ color: 'var(--accent-strong)' }} to="/register/seller">{t.nav.sellerLogin}</Link>
         </p>
       </form>
-    </div>
+      <DemoAccounts onPick={(e, p) => { setEmail(e); setPassword(p) }} />
+    </AuthShell>
   )
 }

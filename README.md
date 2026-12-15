@@ -113,6 +113,7 @@ The same steps run in CI (`.github/workflows/ci.yml`).
 
 | Doc | What's in it |
 |-----|--------------|
+| [`docs/DEMO_ACCOUNTS.md`](docs/DEMO_ACCOUNTS.md) | Demo logins (admin, 17 sellers, 50 buyers), what the seed creates, optional real photos, e-mail and Google/Facebook setup |
 | [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) | Demo accounts, seeded data, and a step-by-step presentation script |
 | [`docs/API_OVERVIEW.md`](docs/API_OVERVIEW.md) | Endpoint list and key response shapes |
 | [`docs/FRONTEND_BACKEND_GAPS.md`](docs/FRONTEND_BACKEND_GAPS.md) | What the UI uses from the API today, and what is still missing |

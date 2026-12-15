@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Solid Brass Acoustic Home Speaker">
+<defs>
+<linearGradient id="bg52" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F5ECDD"/><stop offset="1" stop-color="#E9D9BF"/></linearGradient>
+<linearGradient id="m52" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8D9BA7"/><stop offset=".55" stop-color="#5E6B77"/><stop offset="1" stop-color="#3C4650"/></linearGradient>
+<linearGradient id="d52" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5E6B77"/><stop offset="1" stop-color="#3C4650"/></linearGradient>
+<linearGradient id="g52" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow52" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg52)"/><rect width="600" height="600" fill="url(#glow52)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><rect x="170" y="92" width="260" height="420" rx="34" fill="url(#m52)"/><circle cx="300" cy="228" r="78" fill="url(#d52)"/><circle cx="300" cy="228" r="52" fill="none" stroke="url(#g52)" stroke-width="6"/><circle cx="300" cy="228" r="20" fill="url(#g52)"/>
+<circle cx="300" cy="404" r="62" fill="url(#d52)"/><circle cx="300" cy="404" r="40" fill="none" stroke="url(#g52)" stroke-width="5"/></g></svg>

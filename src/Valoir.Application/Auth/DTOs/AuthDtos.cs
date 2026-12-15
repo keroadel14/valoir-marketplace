@@ -51,3 +51,20 @@ public record MeResponse(
     string PreferredLanguage,
     string PreferredTheme,
     bool HasAcceptedTerms);
+
+public record ForgotPasswordRequest([Required, EmailAddress] string Email);
+
+/// <summary>Always the same shape. DevResetLink is only filled in Development, so the flow can be tried without an e-mail server.</summary>
+public record ForgotPasswordResult(string? DevResetLink);
+
+public record ResetPasswordRequest(
+    [Required, EmailAddress] string Email,
+    [Required] string Token,
+    [Required, MinLength(12)] string NewPassword);
+
+/// <summary>Google: the ID token from Google Identity Services. Facebook: the user access token from the Facebook SDK.</summary>
+public record ExternalLoginRequest([Required] string Token);
+
+/// <summary>Which external sign-in providers are configured on the server (the ids are public).</summary>
+public record AuthProvidersResponse(string? GoogleClientId, string? FacebookAppId);
+

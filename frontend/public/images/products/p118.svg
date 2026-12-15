@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Water-Resistant Titanium Dive Chronometer">
+<defs>
+<linearGradient id="bg118" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34302A"/><stop offset="1" stop-color="#1B1814"/></linearGradient>
+<linearGradient id="m118" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5C9C84"/><stop offset=".55" stop-color="#2F6E58"/><stop offset="1" stop-color="#1D4B3B"/></linearGradient>
+<linearGradient id="d118" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2F6E58"/><stop offset="1" stop-color="#1D4B3B"/></linearGradient>
+<linearGradient id="g118" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow118" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg118)"/><rect width="600" height="600" fill="url(#glow118)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M246,70 L354,70 L366,196 L234,196Z" fill="url(#d118)"/><path d="M234,404 L366,404 L354,530 L246,530Z" fill="url(#d118)"/>
+<circle cx="300" cy="300" r="120" fill="url(#g118)"/><circle cx="300" cy="300" r="98" fill="#FBF5E8"/><circle cx="300" cy="300" r="98" fill="none" stroke="#00000022" stroke-width="3"/>
+<path d="M300,300 L300,232 M300,300 L352,320" stroke="#2A2420" stroke-width="7" stroke-linecap="round"/><circle cx="300" cy="300" r="9" fill="url(#g118)"/>
+<path d="M300,212 L300,226 M388,300 L374,300 M300,388 L300,374 M212,300 L226,300" stroke="#2A2420" stroke-width="5" stroke-linecap="round"/><rect x="418" y="288" width="22" height="24" rx="5" fill="url(#g118)"/></g></svg>

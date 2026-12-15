@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Solid Oak Dining Chair with Cane Back">
+<defs>
+<linearGradient id="bg77" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F3E6DF"/><stop offset="1" stop-color="#E4CEC3"/></linearGradient>
+<linearGradient id="m77" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A2A26A"/><stop offset=".55" stop-color="#767541"/><stop offset="1" stop-color="#4F4E28"/></linearGradient>
+<linearGradient id="d77" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#767541"/><stop offset="1" stop-color="#4F4E28"/></linearGradient>
+<linearGradient id="g77" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow77" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg77)"/><rect width="600" height="600" fill="url(#glow77)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M190,120 C190,96 410,96 410,120 L430,340 L170,340Z" fill="url(#m77)"/><rect x="150" y="332" width="300" height="76" rx="20" fill="url(#d77)"/>
+<path d="M176,408 L160,520 M424,408 L440,520 M236,408 L228,520 M364,408 L372,520" stroke="url(#g77)" stroke-width="12" stroke-linecap="round"/><path d="M230,150 L240,320 M300,140 L300,320 M370,150 L360,320" stroke="#00000014" stroke-width="4"/></g></svg>

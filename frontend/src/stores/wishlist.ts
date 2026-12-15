@@ -6,6 +6,8 @@ interface WishItem {
   title: string
   price: number
   imageUrl?: string
+  slug?: string
+  brand?: string
 }
 
 interface WishState {

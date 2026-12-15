@@ -54,10 +54,10 @@ describe('Cart', () => {
   it('updates the subtotal when quantity changes and removes lines', async () => {
     useCart.setState({ items: [liveItem] })
     renderWithProviders(<CartPage />)
-    expect(screen.getByText('$4,800')).toBeInTheDocument()
+    expect(screen.getAllByText('$4,800').length).toBeGreaterThanOrEqual(2) // line total + subtotal
 
     fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '3' } })
-    expect(screen.getByText('$7,200')).toBeInTheDocument()
+    expect(screen.getAllByText('$7,200').length).toBeGreaterThanOrEqual(2)
 
     await userEvent.click(screen.getByRole('button', { name: /remove/i }))
     expect(useCart.getState().items).toHaveLength(0)

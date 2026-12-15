@@ -1,8 +1,9 @@
+import { Link } from 'react-router-dom'
 import { Heart, Trash2 } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { useWishlist } from '@/stores/wishlist'
-import { EmptyState } from '@/components/ui/EmptyState'
-import { Link } from 'react-router-dom'
+import { EmptyBlock } from '@/components/dashboard/ui'
+import { ProductImage } from '@/components/product/ProductImage'
 
 export function WishlistPage() {
   const { t, lang } = useI18n()
@@ -10,26 +11,35 @@ export function WishlistPage() {
   const ar = lang === 'ar'
   if (items.length === 0) {
     return (
-      <div className="container-lux py-16">
-        <EmptyState title={t.nav.wishlist} hint={ar ? 'احفظ القطع التي تلفت انتباهك لتعود إليها لاحقًا.' : 'Save pieces that catch your eye and return to them later.'} />
-        <div className="text-center"><Link to="/shop" className="text-sm text-champagne hover:underline">{t.cart.continue}</Link></div>
+      <div className="py-10">
+        <EmptyBlock icon={<Heart className="h-6 w-6" />} title={t.nav.wishlist} text={ar ? 'احفظ القطع التي تلفت انتباهك لتعود إليها لاحقًا.' : 'Save pieces that catch your eye and return to them later.'}
+          action={<Link to="/shop" className="btn-gold px-6 py-2.5 text-sm">{t.cart.continue}</Link>} />
       </div>
     )
   }
   return (
-    <div className="container-lux py-10 sm:py-12">
-      <header className="mb-8 flex items-end justify-between gap-4">
-        <div><p className="dashboard-eyebrow">{ar ? 'مجموعتك الخاصة' : 'YOUR PRIVATE EDIT'}</p><h1 className="section-title mt-2">{t.nav.wishlist}</h1><p className="mt-2 text-sm text-[var(--muted)]">{ar ? `${items.length} قطعة محفوظة` : `${items.length} saved ${items.length === 1 ? 'piece' : 'pieces'}`}</p></div>
-        <Heart className="mb-1 h-6 w-6 text-champagne" />
+    <div className="container-lux !px-0 py-2">
+      <header className="mb-6 flex items-end justify-between gap-4">
+        <div><p className="eyebrow">{ar ? 'مجموعتك الخاصة' : 'Your private edit'}</p><h1 className="section-title mt-1 !text-3xl">{t.nav.wishlist}</h1></div>
+        <span className="badge badge-neutral">{items.length}</span>
       </header>
-      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {items.map((item) => (
-          <li key={item.productId} className="card flex min-w-0 items-center gap-4 p-4 sm:p-5">
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-champagne"><Heart size={18} /></span>
-            <div className="min-w-0 flex-1"><p className="truncate font-medium">{item.title}</p><p className="mt-1 text-sm text-[var(--muted)]">${item.price.toLocaleString()}</p></div>
-            <button type="button" className="rounded-full p-2 text-[var(--muted)] transition hover:bg-red-500/10 hover:text-red-500" onClick={() => remove(item.productId)} aria-label={ar ? `حذف ${item.title} من المفضلة` : `Remove ${item.title} from wishlist`}><Trash2 size={17} /></button>
-          </li>
-        ))}
+      <ul className="grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
+        {items.map((item) => {
+          const href = item.slug ? `/product/${item.slug}` : `/shop?q=${encodeURIComponent(item.title)}`
+          return (
+            <li key={item.productId} className="p-card">
+              <div className="media">
+                <Link to={href} aria-label={item.title} tabIndex={-1}><ProductImage src={item.imageUrl} alt={item.title} className="h-full w-full object-cover" /></Link>
+                <button type="button" className="fav-btn is-on" onClick={() => remove(item.productId)} aria-label={ar ? 'إزالة من المفضلة' : 'Remove from wishlist'}><Trash2 className="h-4 w-4" /></button>
+              </div>
+              <div className="flex flex-1 flex-col gap-1 p-4">
+                {item.brand && <p className="truncate text-[10px] font-bold uppercase tracking-[0.18em]" style={{ color: 'var(--accent)' }}>{item.brand}</p>}
+                <Link to={href} className="line-clamp-2 text-sm font-semibold hover:text-[color:var(--accent-strong)]">{item.title}</Link>
+                <p className="mt-auto pt-2 text-base font-bold" style={{ color: 'var(--accent-strong)' }}>${item.price.toLocaleString()}</p>
+              </div>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

@@ -28,6 +28,11 @@ public class SellerController : ControllerBase
     public async Task<IActionResult> ListOrders([FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
         => Ok(await _mediator.Send(new ListSellerOrdersQuery(status, page, pageSize), ct));
 
+    /// <summary>Boutique rating and best sellers, computed from reviews and paid orders.</summary>
+    [HttpGet("stats")]
+    public async Task<IActionResult> Stats(CancellationToken ct)
+        => Ok(await _mediator.Send(new GetSellerStatsQuery(), ct));
+
     [HttpGet("orders/{vendorOrderId:guid}")]
     public async Task<IActionResult> GetOrder(Guid vendorOrderId, CancellationToken ct)
     {

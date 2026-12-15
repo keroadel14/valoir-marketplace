@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Botanical Hydrating Facial Mist">
+<defs>
+<linearGradient id="bg95" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34302A"/><stop offset="1" stop-color="#1B1814"/></linearGradient>
+<linearGradient id="m95" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6483A8"/><stop offset=".55" stop-color="#34486A"/><stop offset="1" stop-color="#1E2C44"/></linearGradient>
+<linearGradient id="d95" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34486A"/><stop offset="1" stop-color="#1E2C44"/></linearGradient>
+<linearGradient id="g95" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow95" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg95)"/><rect width="600" height="600" fill="url(#glow95)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><rect x="262" y="82" width="76" height="70" rx="8" fill="url(#g95)"/><rect x="284" y="152" width="32" height="30" fill="url(#d95)"/>
+<rect x="180" y="182" width="240" height="330" rx="40" fill="url(#m95)" opacity=".92"/><rect x="214" y="270" width="172" height="150" rx="10" fill="#FBF5E8"/><path d="M240,318 L360,318 M240,346 L330,346 M240,374 L350,374" stroke="url(#g95)" stroke-width="5"/>
+<path d="M204,214 C204,300 204,400 212,492" stroke="#ffffff55" stroke-width="8" fill="none" stroke-linecap="round"/></g></svg>

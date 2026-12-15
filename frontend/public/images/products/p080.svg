@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="Cast Bronze Desktop Incense Burner">
+<defs>
+<linearGradient id="bg80" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E6EDF2"/><stop offset="1" stop-color="#CDD9E2"/></linearGradient>
+<linearGradient id="m80" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F9F2E3"/><stop offset=".55" stop-color="#EADFC8"/><stop offset="1" stop-color="#CDBB98"/></linearGradient>
+<linearGradient id="d80" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EADFC8"/><stop offset="1" stop-color="#CDBB98"/></linearGradient>
+<linearGradient id="g80" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6DC9E"/><stop offset=".5" stop-color="#E3BE6C"/><stop offset="1" stop-color="#A8802E"/></linearGradient>
+<radialGradient id="glow80" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs><rect width="600" height="600" fill="url(#bg80)"/><rect width="600" height="600" fill="url(#glow80)"/>
+<path d="M-20,560 C150,520 450,520 620,560 L620,620 L-20,620Z" fill="#000" opacity=".06"/><ellipse cx="300" cy="528" rx="170" ry="16" fill="#000" opacity=".16"/>
+<g><path d="M170,430 C170,330 430,330 430,430 L430,480 L170,480Z" fill="url(#m80)"/><path d="M210,330 C250,280 350,280 390,330" stroke="url(#g80)" stroke-width="8" fill="none"/>
+<path d="M300,250 C330,200 270,170 300,110 M262,262 C292,216 244,190 270,140" stroke="#ffffff88" stroke-width="6" fill="none" stroke-linecap="round"/></g></svg>

@@ -11,6 +11,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Identity\DemoCatalog.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Valoir.Application\Valoir.Application.csproj" />
   </ItemGroup>
 
