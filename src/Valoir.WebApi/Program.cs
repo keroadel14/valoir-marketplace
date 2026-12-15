@@ -215,14 +215,21 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     // One window per client IP. A single shared window let one client lock everyone out of login.
     // The IP is the real client address once the forwarded-headers step below has run.
-    options.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(
-        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions
-        {
-            Window = TimeSpan.FromMinutes(1),
-            PermitLimit = 20,
-            QueueLimit = 0
-        }));
+    // The limit is configurable (RateLimiting:AuthPermitLimit, default 20/min) so integration tests,
+    // where every request comes from the same in-process client, can raise it.
+    options.AddPolicy("auth", http =>
+    {
+        var permitLimit = http.RequestServices.GetRequiredService<IConfiguration>()
+            .GetValue("RateLimiting:AuthPermitLimit", 20);
+        return RateLimitPartition.GetFixedWindowLimiter(
+            http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                Window = TimeSpan.FromMinutes(1),
+                PermitLimit = permitLimit,
+                QueueLimit = 0
+            });
+    });
 });
 
 builder.Services.AddProblemDetails();

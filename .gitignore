@@ -29,3 +29,7 @@ Thumbs.db
 # Coverage / caches
 coverage/
 .turbo/
+
+__pycache__/
+*.pyc
+/products/
