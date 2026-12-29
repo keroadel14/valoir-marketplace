@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { ArrowDownRight, ArrowUpRight, Inbox } from 'lucide-react'
 import { useI18n } from '@/i18n'
-import { localizeStatus } from '@/utils/status'
+import { localizeStatus, statusKey } from '@/utils/status'
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
@@ -81,11 +81,13 @@ const BADGE: Record<string, string> = {
 const TONE: Record<string, string> = {
   paid: 'success', delivered: 'success', published: 'success', approved: 'success', active: 'success',
   processing: 'warning', pendingpayment: 'warning', pending: 'warning', pendingreview: 'warning', draft: 'neutral',
-  shipped: 'info', cancelled: 'danger', refunded: 'danger', rejected: 'danger', suspended: 'danger', unlisted: 'danger',
+  open: 'warning', vendorreview: 'warning', escalatedtoadmin: 'warning', resolvedapproved: 'success', resolvedrejected: 'neutral', closed: 'neutral',
+  shipped: 'info', dispatched: 'info', intransit: 'info', partiallyrefunded: 'danger',
+  cancelled: 'danger', refunded: 'danger', rejected: 'danger', suspended: 'danger', unlisted: 'danger', locked: 'danger',
 }
-export function StatusBadge({ status }: { status?: string | null }) {
+export function StatusBadge({ status }: { status?: string | number | null }) {
   const { lang } = useI18n()
-  const tone = TONE[(status ?? '').toLowerCase()] ?? 'neutral'
+  const tone = TONE[statusKey(status)] ?? 'neutral'
   return <span className={BADGE[tone]}>{localizeStatus(status, lang)}</span>
 }
 

@@ -5,7 +5,7 @@ import { AlertTriangle, Banknote, CheckCircle2, ClipboardList, Receipt, ShieldAl
 import { adminApi } from '@/api/admin'
 import { getErrorMessage } from '@/api/client'
 import { useI18n } from '@/i18n'
-import { localizeStatus } from '@/utils/status'
+import { localizeStatus, statusKey } from '@/utils/status'
 import { PageHeader, Panel, KpiCard, EmptyBlock, StatusBadge } from '@/components/dashboard/ui'
 import { DataTable, type Column } from '@/components/dashboard/DataTable'
 import { ReasonDialog } from '@/components/dashboard/ReasonDialog'
@@ -231,7 +231,7 @@ export function AdminOrdersPage() {
     <div className="space-y-6">
       <PageHeader title={c('Orders Management', 'إدارة الطلبات')} subtitle={c('Every order placed on the platform.', 'كل الطلبات على المنصة.')} />
       {q.error ? <ErrorLine error={q.error} /> : null}
-      <Chips value={status} onChange={setStatus} options={['All', 'Pending', 'Paid', 'Shipped', 'Delivered', 'Cancelled'].map((k) => ({ key: k, label: k === 'All' ? c('All', 'الكل') : localizeStatus(k, lang) }))} />
+      <Chips value={status} onChange={setStatus} options={['All', 'PendingPayment', 'Paid', 'Dispatched', 'Delivered', 'Cancelled', 'Refunded'].map((k) => ({ key: k, label: k === 'All' ? c('All', 'الكل') : localizeStatus(k, lang) }))} />
       <Panel bodyClassName="!p-0">
         <DataTable rows={q.data?.items ?? []} columns={columns} rowKey={(o) => o.id} loading={q.isLoading} pageSize={10} initialSort={{ key: 'date', dir: 'desc' }}
           searchText={(o) => `${o.orderNumber} ${o.buyerId}`} searchPlaceholder={c('Search by order number…', 'ابحث برقم الطلب…')} emptyTitle={c('No orders found', 'لا توجد طلبات')} />
@@ -263,7 +263,7 @@ export function AdminUsersPage() {
     {
       key: 'act', header: '', render: (u) => (
         <div className="flex justify-end">
-          {u.accountStatus?.toLowerCase() === 'suspended'
+          {statusKey(u.accountStatus) === 'suspended'
             ? <button type="button" className="btn-outline px-3.5 py-1.5 text-xs" disabled={reactivate.isPending} onClick={() => reactivate.mutate(u)}>{c('Reactivate', 'إعادة التفعيل')}</button>
             : <button type="button" className="btn-outline px-3.5 py-1.5 text-xs" onClick={() => setSuspend(u)}>{c('Suspend', 'إيقاف')}</button>}
         </div>
@@ -312,7 +312,7 @@ export function AdminDisputesPage() {
         {c('Read-only: resolving or rejecting a dispute is not available through the API yet.', 'للعرض فقط: حل النزاعات أو رفضها غير متاح عبر الـ API حالياً.')}
       </p>
       {q.error ? <ErrorLine error={q.error} /> : null}
-      <Chips value={status} onChange={setStatus} options={['All', 'Open', 'UnderReview', 'Resolved', 'Rejected'].map((k) => ({ key: k, label: k === 'All' ? c('All', 'الكل') : localizeStatus(k, lang) }))} />
+      <Chips value={status} onChange={setStatus} options={['All', 'Open', 'VendorReview', 'EscalatedToAdmin', 'ResolvedApproved', 'ResolvedRejected', 'Closed'].map((k) => ({ key: k, label: k === 'All' ? c('All', 'الكل') : localizeStatus(k, lang) }))} />
       <Panel bodyClassName="!p-0">
         <DataTable rows={q.data?.items ?? []} columns={columns} rowKey={(d) => d.id} loading={q.isLoading} pageSize={10} initialSort={{ key: 'date', dir: 'desc' }}
           searchText={(d) => `${d.reason} ${d.id}`} emptyTitle={c('No disputes', 'لا توجد نزاعات')} emptyText={c('Open disputes will be listed here.', 'ستظهر النزاعات المفتوحة هنا.')} />
