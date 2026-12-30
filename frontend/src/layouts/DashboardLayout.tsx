@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { clsx } from 'clsx'
 import {
   Activity, Bell, BadgeCheck, ChevronsLeft, ChevronsRight, ClipboardList, ExternalLink, Heart, LayoutDashboard,
-  LogOut, MapPin, Menu, Package, RotateCcw, ScrollText, Search, Settings as SettingsIcon, ShieldCheck, ShoppingBag, Store, UserRound, Users, Wallet,
+  Eye, LogOut, MapPin, Menu, Package, RotateCcw, ScrollText, Search, Settings as SettingsIcon, ShieldCheck, ShoppingBag, Store, UserRound, Users, Wallet,
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useI18n } from '@/i18n'
@@ -12,6 +12,7 @@ import { Logo } from '@/components/brand/Logo'
 import { LangThemeSwitches, initials } from '@/components/layout/Header'
 import { buyerExtraApi } from '@/api/notifications'
 import { localizeStatus } from '@/utils/status'
+import { isDemoReadOnly } from '@/utils/demo'
 
 const navIcons = [
   LayoutDashboard, ShoppingBag, MapPin, Heart, RotateCcw, Package, ClipboardList,
@@ -190,6 +191,24 @@ export function DashboardLayout({ title, links }: { title: string; links: { to: 
         </header>
 
         <main className="dash-content" key={location.pathname} id="dashboard-main">
+          {isDemoReadOnly(user?.email) && (
+            <div
+              role="status"
+              data-testid="demo-read-only"
+              className="mb-5 flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm"
+              style={{ borderColor: 'color-mix(in srgb, var(--warning) 40%, transparent)', background: 'color-mix(in srgb, var(--warning) 10%, transparent)' }}
+            >
+              <Eye className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--warning)' }} aria-hidden />
+              <div>
+                <p className="font-semibold">{isAr ? 'حساب عرض فقط' : 'View-only demo'}</p>
+                <p className="mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                  {isAr
+                    ? 'تقدر تتفرج على كل الشاشات، بس أي تعديل (اعتماد، إيقاف، إخفاء، استرداد) مقفول على السيرفر.'
+                    : 'You can open every screen, but changes (approve, suspend, unlist, refund) are turned off on the server.'}
+                </p>
+              </div>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

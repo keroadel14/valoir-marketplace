@@ -7,6 +7,7 @@ interface ImportMetaEnv {
   /** 'true' shows the demo-accounts helper on the sign-in page (always on in dev). */
   readonly VITE_SHOW_DEMO_ACCOUNTS?: string
   readonly VITE_DEMO_PASSWORD?: string
+  readonly VITE_DEMO_READONLY_EMAILS?: string
 }
 
 interface ImportMeta {

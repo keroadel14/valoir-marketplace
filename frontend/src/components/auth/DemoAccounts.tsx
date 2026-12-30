@@ -6,7 +6,7 @@ const PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || 'Demo@Valoir2026!'
 const ACCOUNTS = [
   { email: 'buyer1@demo.valoir', en: 'Buyer', ar: 'مشتري' },
   { email: 'seller1@demo.valoir', en: 'Seller', ar: 'بائع' },
-  { email: 'admin@demo.valoir', en: 'Admin', ar: 'مسؤول' },
+  { email: 'admin@demo.valoir', en: 'Admin (view only)', ar: 'مسؤول (عرض فقط)' },
 ]
 
 /**

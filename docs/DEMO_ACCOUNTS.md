@@ -5,9 +5,16 @@ All demo accounts share one password: **`Demo@Valoir2026!`** (change it with the
 
 | Role | Sign in with | What you get |
 |------|--------------|--------------|
-| Admin | `admin@demo.valoir` | `/admin`: metrics, boutique approvals, products, orders, users, audit log |
+| Admin (view only) | `admin@demo.valoir` | `/admin`: metrics, boutique approvals, products, orders, users, audit log. Changes are refused, see below |
 | Seller | `seller1@demo.valoir` … `seller17@demo.valoir` | `/seller`: each owns an approved boutique with products and ~90 days of orders. `seller1`–`seller4` own the original 4 boutiques; `seller5`–`seller17` own the 13 added ones |
 | Buyer | `buyer1@demo.valoir` … `buyer50@demo.valoir` | `/account`: saved address, order history in every status, reviews, followed boutiques, notifications |
+
+## The demo admin is view-only
+Its password is public, so the API treats it as read-only. It may sign in, refresh its session, sign out and open anything its role can read (`GET`). Every other request (`POST`, `PUT`, `PATCH`, `DELETE`) is refused before it reaches a controller with `403` and the problem code `demo_read_only`; the dashboard shows a "View-only demo" notice and turns that refusal into a plain sentence.
+
+- The list of view-only emails is `Demo:ReadOnlyEmails` (array) or `VALOIR_DEMO_READONLY_EMAILS` (comma-separated). When neither is set it is `admin@demo.valoir`. Setting the list **replaces** the default, so include `admin@demo.valoir` if you still seed it.
+- The frontend's matching list is `VITE_DEMO_READONLY_EMAILS` (only used for the notice; the server is what enforces it).
+- Your own administrator account is the SuperAdmin created from `SuperAdmin__Email` / `SuperAdmin__Password` (see `docs/DEPLOYMENT.md`). Never publish those.
 
 The sign-in page shows one-click **Demo accounts** chips in development (or when `VITE_SHOW_DEMO_ACCOUNTS=true`).
 

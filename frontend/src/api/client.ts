@@ -1,5 +1,6 @@
 import axios, { type AxiosError } from 'axios'
 import { useAuth } from '@/stores/auth'
+import { DEMO_READ_ONLY_CODE, demoReadOnlyMessage } from '@/utils/demo'
 
 const baseURL = import.meta.env.VITE_API_URL || '/api/v1'
 
@@ -59,9 +60,10 @@ api.interceptors.response.use(
 export function getErrorMessage(err: unknown): string {
   if (axios.isAxiosError(err)) {
     const d = err.response?.data as
-      | { title?: string; detail?: string; message?: string; errors?: Record<string, string[]> }
+      | { title?: string; detail?: string; message?: string; code?: string; errors?: Record<string, string[]> }
       | string
     if (typeof d === 'string') return d
+    if (d?.code === DEMO_READ_ONLY_CODE) return demoReadOnlyMessage(document.documentElement.lang)
     if (d?.errors) {
       const first = Object.values(d.errors).flat()[0]
       if (first) return first

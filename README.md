@@ -41,11 +41,12 @@ All demo accounts share the password **`Demo@Valoir2026!`**
 
 | Role | Email | Where to go |
 |------|-------|-------------|
-| Admin | `admin@demo.valoir` | `/admin` — metrics, boutique approvals, products, orders, users, audit log |
+| Admin (view only) | `admin@demo.valoir` | `/admin` — metrics, boutique approvals, products, orders, users, audit log. The API refuses every change from this account |
 | Seller | `seller1@demo.valoir` … `seller17@demo.valoir` | `/seller` — own boutique, products, orders, earnings |
 | Buyer | `buyer1@demo.valoir` … `buyer50@demo.valoir` | `/account` — orders, addresses, reviews, followed boutiques |
 
 > This is a demo environment with fictional data. Payments run in test mode only.
+> The demo admin can open every admin screen, but the server turns down any change it tries (approve, suspend, unlist, refund) with `403 demo_read_only`, so the published password cannot be used to damage the live site.
 
 ---
 

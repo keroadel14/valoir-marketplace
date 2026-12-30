@@ -449,6 +449,8 @@ if (app.Environment.IsDevelopment())
 app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();
+// Public demo accounts (their passwords are in the README) can look but not change anything.
+app.UseMiddleware<DemoReadOnlyMiddleware>();
 app.UseAuthorization();
 app.MapControllers();
 // A hub connection outlives the request that opened it; close it when its access token expires
