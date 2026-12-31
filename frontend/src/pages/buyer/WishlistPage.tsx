@@ -4,6 +4,7 @@ import { useI18n } from '@/i18n'
 import { useWishlist } from '@/stores/wishlist'
 import { EmptyBlock } from '@/components/dashboard/ui'
 import { ProductImage } from '@/components/product/ProductImage'
+import { getProductDisplay } from '@/utils/productImages'
 
 export function WishlistPage() {
   const { t, lang } = useI18n()
@@ -26,10 +27,15 @@ export function WishlistPage() {
       <ul className="grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
         {items.map((item) => {
           const href = item.slug ? `/product/${item.slug}` : `/shop?q=${encodeURIComponent(item.title)}`
+          // Same picture as the product card: the real photo first, then the illustration. Items saved before photos were
+          // stored only kept the illustration, so the picture is worked out again from the product's slug.
+          const display = getProductDisplay({ id: item.productId, slug: item.slug, title: item.title, brand: item.brand })
+          const photo = display.photoUrl ?? item.photoUrl
+          const fallback = item.imageUrl ?? display.imageUrl
           return (
             <li key={item.productId} className="p-card">
               <div className="media">
-                <Link to={href} aria-label={item.title} tabIndex={-1}><ProductImage src={item.imageUrl} alt={item.title} className="h-full w-full object-cover" /></Link>
+                <Link to={href} aria-label={item.title} tabIndex={-1}><ProductImage src={photo} fallback={fallback} alt={item.title} className="h-full w-full object-cover" /></Link>
                 <button type="button" className="fav-btn is-on" onClick={() => remove(item.productId)} aria-label={ar ? 'إزالة من المفضلة' : 'Remove from wishlist'}><Trash2 className="h-4 w-4" /></button>
               </div>
               <div className="flex flex-1 flex-col gap-1 p-4">

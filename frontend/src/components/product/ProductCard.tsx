@@ -21,7 +21,7 @@ export function ProductCard({ product }: { product: ProductListItem }) {
   const handleWishlist = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    toggle({ productId: product.id, title, price: product.basePrice, slug: product.slug, imageUrl: display.imageUrl, brand })
+    toggle({ productId: product.id, title, price: product.basePrice, slug: product.slug, imageUrl: display.imageUrl, photoUrl: display.photoUrl, brand })
   }
 
   return (

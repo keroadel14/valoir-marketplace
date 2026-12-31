@@ -5,7 +5,10 @@ interface WishItem {
   productId: string
   title: string
   price: number
+  /** Local illustration, used when there is no photo. */
   imageUrl?: string
+  /** Real product photo when one exists. */
+  photoUrl?: string
   slug?: string
   brand?: string
 }

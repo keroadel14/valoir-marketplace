@@ -171,7 +171,7 @@ export function ProductPage() {
               </div>
               <button type="button" disabled={unavailable} onClick={addToCart} className="btn-gold min-w-[160px] flex-1 px-6 py-3"><ShoppingBag className="h-4 w-4" />{unavailable ? (ar ? 'غير متوفر' : 'Unavailable') : t.product.addToCart}</button>
               <button type="button" disabled={unavailable} onClick={() => { addToCart(); navigate('/checkout') }} className="btn-dark min-w-[130px] px-6 py-3"><Zap className="h-4 w-4" />{ar ? 'اشترِ الآن' : 'Buy now'}</button>
-              <button type="button" onClick={() => toggle({ productId: data.id, title: display.title, price: data.basePrice, slug: data.slug, imageUrl: display.imageUrl, brand: display.brand })} aria-pressed={has(data.id)}
+              <button type="button" onClick={() => toggle({ productId: data.id, title: display.title, price: data.basePrice, slug: data.slug, imageUrl: display.imageUrl, photoUrl: display.photoUrl, brand: display.brand })} aria-pressed={has(data.id)}
                 aria-label={ar ? 'المفضلة' : 'Wishlist'} className="grid h-11 w-11 place-items-center rounded-full border transition hover:border-[color:var(--gold)]" style={{ borderColor: 'var(--border)', color: has(data.id) ? 'var(--danger)' : undefined }}>
                 <Heart className={`h-4 w-4 ${has(data.id) ? 'fill-current' : ''}`} />
               </button>

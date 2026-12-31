@@ -6,6 +6,7 @@ import { MainLayout } from '@/layouts/MainLayout'
 import { DashboardLayout } from '@/layouts/DashboardLayout'
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
+import { ScrollToTop } from '@/components/common/ScrollToTop'
 import { HomePage } from '@/pages/public/HomePage'
 import { ShopPage } from '@/pages/public/ShopPage'
 import { ProductPage } from '@/pages/public/ProductPage'
@@ -103,6 +104,7 @@ export default function App() {
       <QueryClientProvider client={qc}>
         <I18nProvider>
           <BrowserRouter>
+            <ScrollToTop />
             <Suspense fallback={<div className="grid min-h-[40vh] place-items-center"><div className="skeleton h-10 w-48" /></div>}>
             <Routes>
               <Route element={<MainLayout />}>
